@@ -60,16 +60,16 @@ func (r balanceResult) profileLabel(unit *big.Rat) string {
 func (r balanceResult) summary(unit *big.Rat) string {
 	account := formatQuota(r.Account, unit)
 	if r.Account == nil {
-		account = "setup needed"
+		account = "account setup needed"
 		if r.AccountConfigured {
-			account = "unavailable"
+			account = "account unavailable"
 		}
 	}
 	key := r.keyQuota(unit)
 	if !r.OK {
-		key = "unavailable"
+		key = "key unavailable"
 	}
-	return "account: " + account + " · key: " + key
+	return account + " · " + key
 }
 
 func (r balanceResult) details(unit *big.Rat) string {

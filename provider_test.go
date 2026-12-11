@@ -54,7 +54,7 @@ func TestPlainMenuSwitchesProvider(t *testing.T) {
 	var output bytes.Buffer
 	a := &app{store: testStore(t), ui: &ui{plain: true, input: os.Stdin, output: &output, reader: bufio.NewReader(strings.NewReader("3\n3\n0\n"))}}
 	_, err := a.menu(t.Context())
-	if !errors.Is(err, errAborted) || strings.Contains(output.String(), "Provider switched") || strings.Count(output.String(), "Provider: Codex") != 2 || !strings.Contains(output.String(), "Provider: AgentRouter") {
+	if !errors.Is(err, errAborted) || strings.Contains(output.String(), "Provider switched") || strings.Count(output.String(), "Codex / no profile selected") != 2 || !strings.Contains(output.String(), "AgentRouter / no profile selected") {
 		t.Fatalf("plain menu did not switch providers twice: %v, %s", err, output.String())
 	}
 	data, err := os.ReadFile(path)

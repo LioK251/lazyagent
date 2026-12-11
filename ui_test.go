@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestMenuMessagesReplaceInsteadOfAccumulating(t *testing.T) {
@@ -32,13 +34,18 @@ func TestMenuMessagesReplaceInsteadOfAccumulating(t *testing.T) {
 }
 
 func TestHeaderCacheAndGradientLogo(t *testing.T) {
-	item := fakeProfile(t, "work")
-	p := profiles{Version: 1, Last: "work", Profiles: []profile{item}}
-	result := balanceResult{Name: item.Name, OK: true, Unlimited: true, Account: big.NewRat(1000000, 1)}
-	a := app{ui: &ui{plain: true}, balances: map[string]cachedBalance{"work": {item, result, big.NewRat(500000, 1)}}}
+	item := fakeProfile(t, "work gateway")
+	p := profiles{Version: 1, Last: item.Name, Profiles: []profile{item}}
+	result := balanceResult{Name: item.Name, OK: true, Unlimited: true, Account: big.NewRat(6172839, 1)}
+	a := app{ui: &ui{input: os.Stdin, output: io.Discard, provider: "AgentRouter"}, balances: map[string]cachedBalance{item.Name: {item, result, big.NewRat(500000, 1)}}}
 	a.refreshHeader(p)
-	if got := a.ui.heading(); got != "lazyagent / work · account: 2.00 USD · key: No key limit" {
-		t.Fatal("header profile, balance, or spacing is incorrect", got)
+	m := a.newMenu(t.Context(), p, []choice{{item.Name, 0}, {"Manage profiles", manageProfiles}}, 0)
+	m.form.Init()
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	const want = "AgentRouter / work gateway · 12.345678 USD · No key limit"
+	view := ansi.Strip(updated.(menuModel).View().Content)
+	if !slices.ContainsFunc(strings.Split(view, "\n"), func(line string) bool { return strings.TrimSpace(line) == want }) {
+		t.Fatal("the compact header did not render on one line", view)
 	}
 	p.Profiles[0].ConsoleToken = "changed"
 	a.refreshHeader(p)
@@ -169,7 +176,7 @@ func TestBackgroundBalanceRefreshesHeaderAndChoices(t *testing.T) {
 	result := balanceResult{Name: "work", OK: true, Unlimited: true, Account: big.NewRat(1000000, 1)}
 	updated, _ := m.Update(balancesReady{[]balanceResult{result}, big.NewRat(500000, 1)})
 	view := updated.(menuModel).View()
-	if !view.AltScreen || !strings.Contains(view.Content, "account: 2.00 USD") || !strings.Contains(view.Content, "work * 2.00 USD") {
+	if !view.AltScreen || !strings.Contains(view.Content, "work · 2.00 USD · No key limit") || !strings.Contains(view.Content, "work * 2.00 USD") {
 		t.Fatal("background result did not refresh the visible header and profile row")
 	}
 	if choices[0].label != "[*] work * 2.00 USD" || choices[1].label != "    "+other.Name+" * set up balance" || choices[2].label != "+ Add key" {
@@ -322,7 +329,7 @@ func TestProviderShortcutWithAndWithoutProfiles(t *testing.T) {
 		}
 		m := a.newMenu(t.Context(), p, choices, selected)
 		m.form.Init()
-		if view := m.View().Content; !strings.Contains(view, "Provider: Codex") || !strings.Contains(view, `\ switch provider`) {
+		if view := ansi.Strip(m.View().Content); !strings.Contains(view, "Codex /") || !strings.Contains(view, `\ switch provider`) {
 			t.Fatalf("initial provider or shortcut is missing (existing profiles: %v)", existing)
 		}
 		focused := m.form.GetFocusedField()
@@ -332,8 +339,8 @@ func TestProviderShortcutWithAndWithoutProfiles(t *testing.T) {
 			if cmd != nil || m.form.State != huh.StateNormal || m.form.GetFocusedField() != focused {
 				t.Fatalf("switch to %s interrupted the menu", want.provider)
 			}
-			view := m.View().Content
-			if !strings.Contains(view, "Provider: "+want.provider) || a.ui.notice != "" || strings.Contains(view, "Provider switched") {
+			view := ansi.Strip(m.View().Content)
+			if !strings.Contains(view, want.provider+" /") || a.ui.notice != "" || strings.Contains(view, "Provider switched") {
 				t.Fatalf("switch to %s did not update only the provider label", want.provider)
 			}
 			data, err := os.ReadFile(config)

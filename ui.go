@@ -128,19 +128,19 @@ func lazyTheme(dark bool) *huh.Styles {
 }
 
 func (u *ui) heading() string {
-	title := "lazyagent"
+	title := u.provider
+	if title == "" {
+		title = "lazyagent"
+	}
 	if !u.plain {
 		title = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#D8DFE8")).Render(title)
-	}
-	if u.provider != "" {
-		title += " / Provider: " + u.provider
 	}
 	current, balance := u.current, u.balance
 	if current == "" {
 		current = "no profile selected"
 	}
 	if balance == "" {
-		balance = "balance: not checked"
+		balance = "balance not checked"
 	}
 	heading := title + " / " + current + " · " + balance
 	if !u.plain && u.width >= 55 && (u.height == 0 || u.height >= 20) {
