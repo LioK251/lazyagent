@@ -1,0 +1,46 @@
+# lazyagent
+
+API key profiles for an already configured Codex, on Windows and macOS. Each profile can also save AgentRouter console credentials and its own HTTP or HTTPS proxy.
+
+Codex must be installed in your PATH, with its model provider configured to read `CODEX_GATEWAY_API_KEY`.
+
+Download the Windows ZIP or the macOS archive for your processor from GitHub Releases or `dist/`. The macOS archives contain an executable named `lazy`.
+
+On Windows, extract the ZIP and run `lazy.exe install` in PowerShell or CMD. On macOS, extract the archive and run `./lazy install` in Terminal. Restart your terminal after installation. macOS installation supports zsh and bash and puts the executable in `~/.local/bin`.
+
+Run `lazy` to open the menu. **Manage profiles** contains **Add key** and **Remove profile**. **Export / Import** lets you choose either operation. With no profiles saved, the menu opens Add or Import directly.
+
+Press `"` in the menu to switch the provider for the next Codex launch. In `--plain` mode, choose **Switch provider**. Lazy comments or uncomments `model_provider = "AgentRouter"` in `$CODEX_HOME/config.toml` or `~/.codex/config.toml`. The commented line selects Codex’s built-in OpenAI provider by default.
+
+```text
+lazy add work
+lazy run work
+lazy balance work
+lazy account work
+lazy login work
+lazy proxy work
+lazy export profiles.lazyagent
+lazy import profiles.lazyagent
+lazy list
+lazy remove work
+```
+
+Use quotes around names or paths containing spaces. `lazy --plain` uses numbered choices and plain text; secret prompts still require an interactive terminal. `lazy --help` lists all commands.
+
+Notifications, including errors, clear after five seconds. A new notification gets its own five seconds. In interactive terminals, command notifications clear before returning to the prompt or launching Codex; redirected output keeps messages as ordinary log lines.
+
+Run `lazy account work` to save the account user ID and system access token, then `lazy login work` to enable automatic daily bonus login. Enter your AgentRouter username and the password set on AgentRouter in the hidden prompt. GitHub users can set or reset an AgentRouter-specific password on the website first. Setup verifies that the login belongs to the saved user ID before storing it. Empty username input disables automatic login; changing the account user ID also clears it.
+
+When you open `lazy`, it attempts daily bonus login once for every profile with saved login credentials, using each profile’s proxy. The menu shows a summary and refreshes balances after successful logins. If you choose a profile while claims are pending, Lazy finishes the batch before starting Codex. `lazy run work` attempts only the chosen profile. AgentRouter decides whether a login receives a bonus. Login failures allow other claims and Codex to continue. System access tokens only read balances. A provider protection page may require manual website login.
+
+Exports include all profiles, API keys, console credentials, login usernames and passwords, proxy URLs, and the selected profile. Enter and confirm an export password of at least 12 characters in the hidden prompts. Keep that password to import the file on another computer. Exports use AES-256-GCM with PBKDF2-SHA256 and a fresh salt. Choose a new filename for each export.
+
+Imports merge into the existing store and ask before replacing matching names. Replacement includes that profile's API key, console credentials, daily bonus login, and proxy. Other profiles and the current selection are preserved. Incorrect passwords, damaged exports, concurrent changes to matching profiles, and failed writes leave the existing store intact. Current builds read existing stores and exports; older builds may reject profiles containing the new login fields. Update all machines before sharing exports with login credentials.
+
+`lazy extract <file>` is an alias for `lazy export <file>`.
+
+Run `lazy proxy work` and enter a URL such as `http://127.0.0.1:7890` or `https://user:password@proxy.example:443` in the hidden prompt. Empty input removes the profile's override and restores the terminal's proxy settings. The proxy applies to Codex and balance requests. A configured proxy overrides inherited proxy exclusions; a failed proxy reports an error. Local proxy addresses may need updating after importing on a different computer. A proxy changes the route of requests; API key and account rate limits still apply.
+
+API keys, console tokens, login passwords, and proxy URLs are encrypted with Windows DPAPI or a macOS Keychain-backed AES key. Login usernames are stored as plain text. The data file is `%LOCALAPPDATA%\lazyagent\profiles.json` on Windows and `~/Library/Application Support/lazyagent/profiles.json` on macOS. Move profiles between machines using encrypted exports. macOS may request access to your login Keychain on first use.
+
+To build from source, install Go 1.27 or newer and run `go build -trimpath -ldflags="-s -w" -o lazy .` on macOS, or use `-o lazy.exe` on Windows. Run `go test ./...` and `go vet ./...` to check changes. Tests use synthetic credentials and temporary stores. macOS tests use a fixture encryption key without modifying your real Keychain; a live provider probe is opt-in through `LAZYAGENT_LIVE_PROBE=1`.

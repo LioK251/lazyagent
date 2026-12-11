@@ -1,0 +1,10 @@
+/.tools/
+/.cache/
+/artifacts/
+/dist/
+/lazy.exe
+/lazy.exe~
+/lazy
+/lazyagent.exe
+/lazyagent.test
+/*.test.exe
