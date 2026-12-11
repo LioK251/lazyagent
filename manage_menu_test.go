@@ -30,5 +30,8 @@ func TestManageProfilesRoutesAddAndConfirmedRemoval(t *testing.T) {
 		if !strings.Contains(main, "Manage profiles") || strings.Contains(main, "Add key") || strings.Contains(main, "Remove profile") {
 			t.Fatal("main menu did not group profile actions")
 		}
+		if strings.Contains(main, "Set profile proxy") {
+			t.Fatal("main menu showed the hidden proxy action")
+		}
 	}
 }

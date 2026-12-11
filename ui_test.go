@@ -261,7 +261,7 @@ func TestMenuNavigationAcrossSections(t *testing.T) {
 	p := profiles{Last: "first", Profiles: []profile{{Name: "first"}, {Name: "second"}}}
 	a := &app{ui: &ui{input: os.Stdin, output: io.Discard, width: 76}}
 	a.refreshHeader(p)
-	choices := []choice{{"first", 0}, {"second", 1}, {"Manage profiles", manageProfiles}, {"Set up account balance", accountSettings}, {"Export / Import", transferProfiles}, {"Set profile proxy", profileProxy}, {"Set up daily bonus", dailyBonus}}
+	choices := []choice{{"first", 0}, {"second", 1}, {"Manage profiles", manageProfiles}, {"Set up account balance", accountSettings}, {"Export / Import", transferProfiles}, {"Set up daily bonus", dailyBonus}}
 	m := a.newMenu(t.Context(), p, choices, 0)
 	m.form.Init()
 	for _, step := range []struct {
@@ -272,11 +272,9 @@ func TestMenuNavigationAcrossSections(t *testing.T) {
 		{tea.KeyPressMsg{Code: tea.KeyDown}, manageProfiles},
 		{tea.KeyPressMsg{Code: tea.KeyDown}, accountSettings},
 		{tea.KeyPressMsg{Code: tea.KeyDown}, transferProfiles},
-		{tea.KeyPressMsg{Code: tea.KeyDown}, profileProxy},
 		{tea.KeyPressMsg{Code: tea.KeyDown}, dailyBonus},
 		{tea.KeyPressMsg{Code: tea.KeyDown}, 0},
 		{tea.KeyPressMsg{Code: tea.KeyUp}, dailyBonus},
-		{tea.KeyPressMsg{Code: tea.KeyUp}, profileProxy},
 		{tea.KeyPressMsg{Code: tea.KeyUp}, transferProfiles},
 		{tea.KeyPressMsg{Code: tea.KeyUp}, accountSettings},
 		{tea.KeyPressMsg{Code: tea.KeyUp}, manageProfiles},
@@ -355,12 +353,12 @@ func TestProviderShortcutWithAndWithoutProfiles(t *testing.T) {
 func TestMainMenuKeepsLastActionVisibleInSmallTerminals(t *testing.T) {
 	for _, count := range []int{1, 12} {
 		p := profiles{Profiles: make([]profile, count)}
-		choices := make([]choice, 0, count+6)
+		choices := make([]choice, 0, count+4)
 		for i := range p.Profiles {
 			p.Profiles[i].Name = "profile " + strconv.Itoa(i)
 			choices = append(choices, choice{p.Profiles[i].Name, i})
 		}
-		choices = append(choices, choice{"Manage profiles", manageProfiles}, choice{"Set up account balance", accountSettings}, choice{"Export / Import", transferProfiles}, choice{"Set profile proxy", profileProxy}, choice{"Set up daily bonus", dailyBonus})
+		choices = append(choices, choice{"Manage profiles", manageProfiles}, choice{"Set up account balance", accountSettings}, choice{"Export / Import", transferProfiles}, choice{"Set up daily bonus", dailyBonus})
 		for _, height := range []int{16, 24, 30, 40} {
 			a := &app{ui: &ui{input: os.Stdin, output: io.Discard, width: 76, height: height, provider: "AgentRouter"}}
 			a.refreshHeader(p)
@@ -370,7 +368,7 @@ func TestMainMenuKeepsLastActionVisibleInSmallTerminals(t *testing.T) {
 			m = updated.(menuModel)
 			updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 			m = updated.(menuModel)
-			for range 4 {
+			for range 3 {
 				updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 				m = updated.(menuModel)
 			}

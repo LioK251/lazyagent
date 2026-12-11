@@ -381,7 +381,6 @@ const (
 	manageProfiles = -(iota + 1)
 	accountSettings
 	transferProfiles
-	profileProxy
 	dailyBonus
 	providerSwitch
 )
@@ -435,7 +434,7 @@ func (a *app) menu(ctx context.Context) (int, error) {
 		if a.ui.plain {
 			a.ui.header()
 		}
-		options := make([]choice, 0, len(p.Profiles)+6)
+		options := make([]choice, 0, len(p.Profiles)+5)
 		for i, item := range p.Profiles {
 			options = append(options, choice{a.profileChoiceLabel(item, a.ui.current), i})
 		}
@@ -444,7 +443,7 @@ func (a *app) menu(ctx context.Context) (int, error) {
 			options = append(options, choice{"[+] Add key", manageProfiles}, choice{"[↔] Export / Import", transferProfiles})
 			selected = manageProfiles
 		} else {
-			options = append(options, choice{"[±] Manage profiles", manageProfiles}, choice{"[=] Set up account balance", accountSettings}, choice{"[↔] Export / Import", transferProfiles}, choice{"[~] Set profile proxy", profileProxy}, choice{"[!] Set up daily bonus", dailyBonus})
+			options = append(options, choice{"[±] Manage profiles", manageProfiles}, choice{"[=] Set up account balance", accountSettings}, choice{"[↔] Export / Import", transferProfiles}, choice{"[!] Set up daily bonus", dailyBonus})
 		}
 		action, err := a.selectMain(ctx, p, options, selected, startup)
 		if err != nil {
@@ -458,25 +457,18 @@ func (a *app) menu(ctx context.Context) (int, error) {
 			err = a.transferProfiles(ctx)
 		case providerSwitch:
 			err = a.ui.switchProvider(ctx)
-		case accountSettings, profileProxy, dailyBonus:
+		case accountSettings, dailyBonus:
 			options = options[:len(p.Profiles)]
 			title := "Set up account balance"
-			if action == profileProxy {
-				title = "Set profile proxy"
-			} else if action == dailyBonus {
+			configure := a.account
+			if action == dailyBonus {
 				title = "Set up daily bonus"
+				configure = a.configureLogin
 			}
 			var index int
 			index, err = a.ui.selectChoice(ctx, title, options, selected)
 			if err == nil {
-				switch action {
-				case accountSettings:
-					err = a.account(ctx, p.Profiles[index].Name)
-				case profileProxy:
-					err = a.setProxy(ctx, p.Profiles[index].Name)
-				case dailyBonus:
-					err = a.configureLogin(ctx, p.Profiles[index].Name)
-				}
+				err = configure(ctx, p.Profiles[index].Name)
 			}
 		default:
 			if startup != nil && !startup.reported {
