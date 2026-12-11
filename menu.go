@@ -115,9 +115,11 @@ func (m menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			u := m.app.ui
 			if err := u.switchProvider(m.ctx); err != nil {
 				u.report("Error: " + err.Error())
+				m.group.Description(u.noticeText())
+				return m, u.noticeExpiry()
 			}
-			m.group.Title(u.heading()).Description(u.noticeText())
-			return m, u.noticeExpiry()
+			m.group.Title(u.heading())
+			return m, nil
 		}
 		direction := 0
 		switch pressed {

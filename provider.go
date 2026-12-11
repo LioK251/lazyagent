@@ -105,7 +105,6 @@ func (u *ui) switchProvider(ctx context.Context) error {
 		return err
 	}
 	u.provider = provider
-	u.notify(ctx, "Provider switched to "+provider+" for the next Codex launch.")
 	return nil
 }
 

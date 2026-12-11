@@ -329,22 +329,16 @@ func TestProviderShortcutWithAndWithoutProfiles(t *testing.T) {
 		for _, want := range []struct{ provider, config string }{{"AgentRouter", original[1:]}, {"Codex", original}} {
 			updated, cmd := m.Update(tea.KeyPressMsg{Code: '\\', Text: `\`})
 			m = updated.(menuModel)
-			if cmd == nil || m.form.State != huh.StateNormal || m.form.GetFocusedField() != focused {
+			if cmd != nil || m.form.State != huh.StateNormal || m.form.GetFocusedField() != focused {
 				t.Fatalf("switch to %s interrupted the menu", want.provider)
 			}
 			view := m.View().Content
-			if !strings.Contains(view, "Provider: "+want.provider) || !strings.Contains(view, "Provider switched to "+want.provider) {
-				t.Fatalf("switch to %s did not update the header and confirmation", want.provider)
+			if !strings.Contains(view, "Provider: "+want.provider) || a.ui.notice != "" || strings.Contains(view, "Provider switched") {
+				t.Fatalf("switch to %s did not update only the provider label", want.provider)
 			}
 			data, err := os.ReadFile(config)
 			if err != nil || string(data) != want.config {
 				t.Fatalf("switch to %s did not update config: %v", want.provider, err)
-			}
-			updated, _ = m.Update(noticeExpired{a.ui.noticeID, a.ui.noticeDeadline})
-			m = updated.(menuModel)
-			view = m.View().Content
-			if !strings.Contains(view, "Provider: "+want.provider) || strings.Contains(view, "Provider switched") {
-				t.Fatalf("provider status did not survive notification expiry for %s", want.provider)
 			}
 		}
 	}
