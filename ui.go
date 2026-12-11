@@ -27,6 +27,7 @@ type ui struct {
 	reader         *bufio.Reader
 	current        string
 	balance        string
+	provider       string
 	notice         string
 	noticeID       uint64
 	noticeDeadline time.Time
@@ -130,6 +131,9 @@ func (u *ui) heading() string {
 	title := "lazyagent"
 	if !u.plain {
 		title = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#D8DFE8")).Render(title)
+	}
+	if u.provider != "" {
+		title += " / Provider: " + u.provider
 	}
 	current, balance := u.current, u.balance
 	if current == "" {

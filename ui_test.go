@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -304,8 +305,15 @@ func TestMenuNavigationAcrossSections(t *testing.T) {
 }
 
 func TestProviderShortcutWithAndWithoutProfiles(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	config := filepath.Join(home, "config.toml")
+	const original = "#model_provider = \"AgentRouter\"\r\n"
 	for _, existing := range []bool{false, true} {
-		a := &app{ui: &ui{input: os.Stdin, output: io.Discard, width: 76}}
+		if err := os.WriteFile(config, []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		a := &app{ui: &ui{inMenu: true, input: os.Stdin, output: io.Discard, width: 76, provider: providerStatus()}}
 		var p profiles
 		choices := []choice{{"Manage profiles", manageProfiles}}
 		selected := manageProfiles
@@ -316,9 +324,30 @@ func TestProviderShortcutWithAndWithoutProfiles(t *testing.T) {
 		}
 		m := a.newMenu(t.Context(), p, choices, selected)
 		m.form.Init()
-		updated, _ := m.Update(tea.KeyPressMsg{Code: '\'', Text: `"`})
-		if completed := updated.(menuModel); completed.result != providerSwitch || completed.form.State != huh.StateCompleted {
-			t.Fatalf("quote did not select provider switch (existing profiles: %v)", existing)
+		if view := m.View().Content; !strings.Contains(view, "Provider: Codex") || !strings.Contains(view, `\ switch provider`) {
+			t.Fatalf("initial provider or shortcut is missing (existing profiles: %v)", existing)
+		}
+		focused := m.form.GetFocusedField()
+		for _, want := range []struct{ provider, config string }{{"AgentRouter", original[1:]}, {"Codex", original}} {
+			updated, cmd := m.Update(tea.KeyPressMsg{Code: '\\', Text: `\`})
+			m = updated.(menuModel)
+			if cmd == nil || m.form.State != huh.StateNormal || m.form.GetFocusedField() != focused {
+				t.Fatalf("switch to %s interrupted the menu", want.provider)
+			}
+			view := m.View().Content
+			if !strings.Contains(view, "Provider: "+want.provider) || !strings.Contains(view, "Provider switched to "+want.provider) {
+				t.Fatalf("switch to %s did not update the header and confirmation", want.provider)
+			}
+			data, err := os.ReadFile(config)
+			if err != nil || string(data) != want.config {
+				t.Fatalf("switch to %s did not update config: %v", want.provider, err)
+			}
+			updated, _ = m.Update(noticeExpired{a.ui.noticeID, a.ui.noticeDeadline})
+			m = updated.(menuModel)
+			view = m.View().Content
+			if !strings.Contains(view, "Provider: "+want.provider) || strings.Contains(view, "Provider switched") {
+				t.Fatalf("provider status did not survive notification expiry for %s", want.provider)
+			}
 		}
 	}
 }
@@ -333,7 +362,7 @@ func TestMainMenuKeepsLastActionVisibleInSmallTerminals(t *testing.T) {
 		}
 		choices = append(choices, choice{"Manage profiles", manageProfiles}, choice{"Set up account balance", accountSettings}, choice{"Export / Import", transferProfiles}, choice{"Set profile proxy", profileProxy}, choice{"Set up daily bonus", dailyBonus})
 		for _, height := range []int{16, 24, 30, 40} {
-			a := &app{ui: &ui{input: os.Stdin, output: io.Discard, width: 76, height: height}}
+			a := &app{ui: &ui{input: os.Stdin, output: io.Discard, width: 76, height: height, provider: "AgentRouter"}}
 			a.refreshHeader(p)
 			m := a.newMenu(t.Context(), p, choices, 0)
 			m.form.Init()

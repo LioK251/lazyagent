@@ -10,7 +10,7 @@ On Windows, extract the ZIP and run `lazy.exe install` in PowerShell or CMD. On 
 
 Run `lazy` to open the menu. **Manage profiles** contains **Add key** and **Remove profile**. **Export / Import** lets you choose either operation. With no profiles saved, the menu opens Add or Import directly.
 
-Press `"` in the menu to switch the provider for the next Codex launch. In `--plain` mode, choose **Switch provider**. Lazy comments or uncomments `model_provider = "AgentRouter"` in `$CODEX_HOME/config.toml` or `~/.codex/config.toml`. The commented line selects Codex’s built-in OpenAI provider by default.
+Press `\` in the menu to switch the provider for the next Codex launch. In `--plain` mode, choose **Switch provider**. The **Provider** label in the header always shows the current selection, and a confirmation appears after each successful switch. Lazy comments or uncomments `model_provider = "AgentRouter"` in `$CODEX_HOME/config.toml` or `~/.codex/config.toml`. The commented line selects Codex’s built-in OpenAI provider by default.
 
 ```text
 lazy add work

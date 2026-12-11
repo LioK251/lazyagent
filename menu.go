@@ -7,6 +7,8 @@ import (
 	"charm.land/huh/v2"
 )
 
+const providerShortcut = `\`
+
 type menuModel struct {
 	app           *app
 	form          *huh.Form
@@ -107,12 +109,15 @@ func (m menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch pressed {
 		case "enter":
 			m.result = field.GetValue().(int)
-		case `"`:
-			m.result = providerSwitch
-		}
-		if pressed == "enter" || pressed == `"` {
 			m.form.State = huh.StateCompleted
 			return m, tea.Quit
+		case providerShortcut:
+			u := m.app.ui
+			if err := u.switchProvider(m.ctx); err != nil {
+				u.report("Error: " + err.Error())
+			}
+			m.group.Title(u.heading()).Description(u.noticeText())
+			return m, u.noticeExpiry()
 		}
 		direction := 0
 		switch pressed {
@@ -156,7 +161,7 @@ func (m menuModel) View() tea.View {
 }
 
 func (a *app) newMenu(ctx context.Context, p profiles, choices []choice, selected int) menuModel {
-	const hint = `↑/↓ select · Enter open · " switch provider · Esc exit`
+	const hint = "↑/↓ select · Enter open · " + providerShortcut + " switch provider · Esc exit"
 	model := menuModel{app: a, profiles: p, choices: choices, ctx: ctx, result: selected}
 	options := model.options()
 	n := len(p.Profiles)

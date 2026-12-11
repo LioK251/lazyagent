@@ -17,7 +17,7 @@ const providerKey = "model_provider"
 
 var agentRouterAssignment = regexp.MustCompile(`^(model_provider|"model_provider"|'model_provider')[\t ]*=[\t ]*("AgentRouter"|'AgentRouter')[\t ]*(#[^\r\n]*)?\r?$`)
 
-func switchProvider(ctx context.Context) (string, error) {
+func codexConfigPath() (string, error) {
 	home := os.Getenv("CODEX_HOME")
 	if home == "" {
 		userHome, err := os.UserHomeDir()
@@ -26,7 +26,49 @@ func switchProvider(ctx context.Context) (string, error) {
 		}
 		home = filepath.Join(userHome, ".codex")
 	}
-	path := filepath.Join(home, "config.toml")
+	return filepath.Join(home, "config.toml"), nil
+}
+
+func configuredProvider(data []byte) (string, bool, error) {
+	var config map[string]any
+	if toml.Unmarshal(data, &config) != nil {
+		return "", false, errors.New("invalid TOML")
+	}
+	value, active := config[providerKey]
+	name, stringValue := value.(string)
+	if active && !stringValue {
+		return "", false, errors.New("model_provider must be a string")
+	}
+	return name, active, nil
+}
+
+func providerStatus() string {
+	path, err := codexConfigPath()
+	if err != nil {
+		return "Unknown"
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "Unknown"
+	}
+	name, active, err := configuredProvider(data)
+	switch {
+	case err != nil:
+		return "Unknown"
+	case !active || name == "openai":
+		return "Codex"
+	case name == "AgentRouter":
+		return name
+	default:
+		return "Custom"
+	}
+}
+
+func switchProvider(ctx context.Context) (string, error) {
+	path, err := codexConfigPath()
+	if err != nil {
+		return "", err
+	}
 	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return "", fmt.Errorf("could not open Codex config %s", path)
@@ -57,12 +99,21 @@ func switchProvider(ctx context.Context) (string, error) {
 	return provider, nil
 }
 
-func toggleProvider(data []byte) ([]byte, string, error) {
-	var current map[string]any
-	if toml.Unmarshal(data, &current) != nil {
-		return nil, "", errors.New("invalid TOML")
+func (u *ui) switchProvider(ctx context.Context) error {
+	provider, err := switchProvider(ctx)
+	if err != nil {
+		return err
 	}
-	selected, active := current[providerKey]
+	u.provider = provider
+	u.notify(ctx, "Provider switched to "+provider+" for the next Codex launch.")
+	return nil
+}
+
+func toggleProvider(data []byte) ([]byte, string, error) {
+	selected, active, err := configuredProvider(data)
+	if err != nil {
+		return nil, "", err
+	}
 	if active && selected != "AgentRouter" {
 		return nil, "", errors.New("the top-level model_provider selects a different provider")
 	}
@@ -114,8 +165,8 @@ root:
 		provider = "Codex"
 	}
 	updated = append(updated, data[end:]...)
-	var next map[string]any
-	if toml.Unmarshal(updated, &next) != nil || (!active && next[providerKey] != "AgentRouter") || (active && next[providerKey] != nil) {
+	next, nextActive, err := configuredProvider(updated)
+	if err != nil || nextActive == active || (nextActive && next != "AgentRouter") {
 		return nil, "", errors.New("could not change the top-level model_provider")
 	}
 	return updated, provider, nil

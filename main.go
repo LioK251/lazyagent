@@ -431,6 +431,7 @@ func (a *app) menu(ctx context.Context) (int, error) {
 			}
 		}
 		a.refreshHeader(p)
+		a.ui.provider = providerStatus()
 		if a.ui.plain {
 			a.ui.header()
 		}
@@ -456,11 +457,7 @@ func (a *app) menu(ctx context.Context) (int, error) {
 		case transferProfiles:
 			err = a.transferProfiles(ctx)
 		case providerSwitch:
-			var provider string
-			provider, err = switchProvider(ctx)
-			if err == nil {
-				a.ui.report("Provider for the next Codex launch: " + provider)
-			}
+			err = a.ui.switchProvider(ctx)
 		case accountSettings, profileProxy, dailyBonus:
 			options = options[:len(p.Profiles)]
 			title := "Set up account balance"
