@@ -32,7 +32,7 @@ func menuHint(failover bool) string {
 	if failover {
 		state = "on"
 	}
-	return "↑/↓ select · Enter open · " + providerShortcut + " switch provider · " + failoverShortcut + " auto-switch: " + state + " · Esc exit"
+	return "↑/↓ · Enter · " + providerShortcut + " switch provider · " + failoverShortcut + " auto: " + state + " · Esc"
 }
 
 func (m menuModel) options() []huh.Option[int] {
