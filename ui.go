@@ -103,28 +103,25 @@ func gradientLogo() string {
 
 func lazyTheme(dark bool) *huh.Styles {
 	t := huh.ThemeCharm(dark)
-	accent := lipgloss.Color("#93C5FD")
-	bright := lipgloss.Color("#F1F5F9")
-	muted := lipgloss.Color("#7C889B")
-	border := lipgloss.Color("#334155")
-	t.Form.Base = t.Form.Base.Foreground(lipgloss.Color("#CBD5E1"))
-	t.Focused.Base = t.Focused.Base.BorderForeground(border).PaddingLeft(1).MarginBottom(0)
+	accent := lipgloss.Color("#D8DFE8")
+	t.Form.Base = t.Form.Base.Foreground(lipgloss.Color("#CFD5DE"))
+	t.Focused.Base = t.Focused.Base.BorderForeground(lipgloss.Color("#454E5E")).PaddingLeft(1).MarginBottom(0)
 	t.Blurred.Base = t.Blurred.Base.PaddingLeft(1).MarginBottom(0)
-	t.Focused.Option = t.Focused.Option.Foreground(lipgloss.Color("#CBD5E1"))
-	t.Focused.UnselectedOption = t.Focused.UnselectedOption.Foreground(lipgloss.Color("#94A3B8"))
-	t.Focused.Description = t.Focused.Description.Foreground(muted)
-	t.Focused.Title = t.Focused.Title.Bold(true).Foreground(bright)
-	t.Focused.SelectSelector = t.Focused.SelectSelector.Bold(true).Foreground(accent)
-	t.Focused.SelectedOption = t.Focused.SelectedOption.Bold(true).Foreground(bright)
+	t.Focused.Option = t.Focused.Option.Foreground(lipgloss.Color("#C1C9D4"))
+	t.Focused.UnselectedOption = t.Focused.UnselectedOption.Foreground(lipgloss.Color("#C1C9D4"))
+	t.Focused.Description = t.Focused.Description.Foreground(lipgloss.Color("#9BA6B5"))
+	t.Focused.Title = t.Focused.Title.Foreground(accent)
+	t.Focused.SelectSelector = t.Focused.SelectSelector.Foreground(accent)
+	t.Focused.SelectedOption = t.Focused.SelectedOption.Foreground(accent)
 	t.Focused.NextIndicator = t.Focused.NextIndicator.Foreground(accent)
 	t.Focused.PrevIndicator = t.Focused.PrevIndicator.Foreground(accent)
 	t.Focused.TextInput.Cursor = t.Focused.TextInput.Cursor.Foreground(accent)
 	t.Focused.TextInput.Prompt = t.Focused.TextInput.Prompt.Foreground(accent)
-	t.Focused.TextInput.Text = t.Focused.TextInput.Text.Foreground(bright)
-	t.Focused.FocusedButton = t.Focused.FocusedButton.Background(accent).Foreground(lipgloss.Color("#0F172A"))
+	t.Focused.TextInput.Text = t.Focused.TextInput.Text.Foreground(accent)
+	t.Focused.FocusedButton = t.Focused.FocusedButton.Background(accent).Foreground(lipgloss.Color("#171B22"))
 	t.Group.Title = t.Focused.Title.MarginBottom(0)
 	t.Group.Description = t.Focused.Description.MarginBottom(0)
-	t.Blurred.Title = t.Focused.Title.Foreground(muted)
+	t.Blurred.Title = t.Focused.Title
 	t.Blurred.SelectSelector = t.Blurred.SelectSelector.SetString("  ")
 	t.Blurred.SelectedOption = t.Focused.UnselectedOption
 	t.Blurred.UnselectedOption = t.Focused.UnselectedOption
@@ -137,7 +134,7 @@ func (u *ui) heading() string {
 		title = "lazyagent"
 	}
 	if !u.plain {
-		title = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#93C5FD")).Render(title)
+		title = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#D8DFE8")).Render(title)
 	}
 	current, balance := u.current, u.balance
 	if current == "" {
