@@ -162,6 +162,10 @@ func (u *ui) makeForm(fields ...huh.Field) (*huh.Form, *huh.Group) {
 	width := 76
 	if columns, rows, err := term.GetSize(u.input.Fd()); err == nil {
 		width, u.height = min(width, max(1, columns-2)), rows
+	} else if out, ok := u.output.(*os.File); ok {
+		if columns, rows, err := term.GetSize(out.Fd()); err == nil {
+			width, u.height = min(width, max(1, columns-2)), rows
+		}
 	}
 	u.width = width
 	group := huh.NewGroup(fields...).Title(u.heading()).Description(u.noticeText())
@@ -203,6 +207,9 @@ func (u *ui) line(ctx context.Context, prompt string) (string, error) {
 }
 
 func (u *ui) selectChoice(ctx context.Context, title string, options []choice, selected int) (int, error) {
+	if len(options) == 0 {
+		return 0, errAborted
+	}
 	if !u.plain {
 		items := make([]huh.Option[int], len(options))
 		for i, item := range options {

@@ -62,6 +62,15 @@ func proxyEnvironment(env []string, proxy *url.URL) []string {
 	return env
 }
 
+func loopbackNoProxyEnvironment(env []string) []string {
+	value := "127.0.0.1,localhost"
+	env = replaceEnv(env, "NO_PROXY", value)
+	if runtime.GOOS != "windows" {
+		env = replaceEnv(env, "no_proxy", value)
+	}
+	return env
+}
+
 func (s store) setProxy(ctx context.Context, previous profile, value string) error {
 	encrypted := ""
 	if value != "" {
@@ -124,9 +133,17 @@ func (a *app) setProxy(ctx context.Context, name string) error {
 		return err
 	}
 	err = a.store.setProxy(ctx, p.Profiles[i], value)
+	cleared := value == ""
 	value = ""
 	if err != nil {
 		return err
+	}
+	if !a.ui.inMenu {
+		if cleared {
+			a.ui.report("Proxy cleared for " + p.Profiles[i].Name + ".")
+		} else {
+			a.ui.report("Proxy saved for " + p.Profiles[i].Name + ".")
+		}
 	}
 	return nil
 }

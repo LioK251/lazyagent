@@ -1,0 +1,132 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestFailoverGatewaySeamlessSwitchAndSSE(t *testing.T) {
+	s := testStore(t)
+	first := saveProfile(t, s, "empty-key", "sk-first-exhausted")
+	saveProfile(t, s, "funded-key", "sk-second-funded")
+
+	var hits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		body, _ := io.ReadAll(r.Body)
+		if string(body) != `{"model":"gpt-6-astra","input":"hello"}` {
+			t.Errorf("request body not preserved on replay: %q", string(body))
+		}
+		switch r.Header.Get("Authorization") {
+		case "Bearer sk-first-exhausted":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, `{"error":{"message":"insufficient_user_quota: 余额不足"}}`)
+		case "Bearer sk-second-funded":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			flusher := w.(http.Flusher)
+			fmt.Fprint(w, "data: {\"chunk\":1}\n\n")
+			flusher.Flush()
+			fmt.Fprint(w, "data: [DONE]\n\n")
+			flusher.Flush()
+		default:
+			t.Errorf("unexpected authorization header: %q", r.Header.Get("Authorization"))
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer upstream.Close()
+
+	gw, err := startFailoverGateway(s, first, upstream.URL+"/v1", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gw.Close()
+
+	// Unauthorized local request must be rejected.
+	unauthReq, _ := http.NewRequest(http.MethodPost, gw.BaseURL()+"/responses", strings.NewReader(`{}`))
+	unauthResp, err := http.DefaultClient.Do(unauthReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for missing session token, got %d", unauthResp.StatusCode)
+	}
+
+	// Authorized request should seamlessly fail over from first -> second and stream SSE.
+	req, _ := http.NewRequest(http.MethodPost, gw.BaseURL()+"/responses", strings.NewReader(`{"model":"gpt-6-astra","input":"hello"}`))
+	req.Header.Set("Authorization", "Bearer "+gw.sessionToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	gotBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(gotBody), `"chunk":1`) || !strings.Contains(string(gotBody), `[DONE]`) {
+		t.Fatalf("seamless failover failed: status=%d body=%q", resp.StatusCode, string(gotBody))
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("expected 2 upstream attempts, got %d", hits.Load())
+	}
+	if gw.ActiveProfile() != "funded-key" {
+		t.Fatalf("active profile did not switch: %q", gw.ActiveProfile())
+	}
+
+	// Verify Last is updated asynchronously in profiles.json.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if loadStore(t, s).Last == "funded-key" {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("profiles.json Last was not updated to funded-key, got %q", loadStore(t, s).Last)
+}
+
+func TestFailoverGatewayPrefersPositiveBalanceAndHandlesAllExhausted(t *testing.T) {
+	s := testStore(t)
+	first := saveProfile(t, s, "first", "sk-1")
+	saveProfile(t, s, "zero", "sk-2")
+	rich := saveProfile(t, s, "rich", "sk-3")
+
+	var order []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		order = append(order, r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusPaymentRequired)
+		fmt.Fprint(w, `{"error":{"message":"out of balance"}}`)
+	}))
+	defer upstream.Close()
+
+	balances := map[string]cachedBalance{
+		"rich": {profile: rich, result: balanceResult{Name: "rich", OK: true, Account: big.NewRat(500000, 1)}},
+	}
+	gw, err := startFailoverGateway(s, first, upstream.URL+"/v1", balances, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gw.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, gw.BaseURL()+"/responses", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+gw.sessionToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusPaymentRequired {
+		t.Fatalf("expected 402 when all keys exhausted, got %d", resp.StatusCode)
+	}
+	wantOrder := []string{"Bearer sk-1", "Bearer sk-3", "Bearer sk-2"}
+	if strings.Join(order, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("unexpected failover order: got %v, want %v", order, wantOrder)
+	}
+}

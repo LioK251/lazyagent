@@ -13,11 +13,11 @@ import (
 
 const wrapperEnvironment = "LAZYAGENT_CODEX_CMD"
 
-func codexCommand(path, key string) (*exec.Cmd, error) {
+func codexCommand(path, key string, extraArgs ...string) (*exec.Cmd, error) {
 	if err := validateKey(key); err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(path)
+	cmd := exec.Command(path, extraArgs...)
 	cmd.Env = replaceEnv(os.Environ(), keyEnvironment, key)
 	if strings.EqualFold(filepath.Ext(path), ".cmd") {
 		system, err := windows.GetSystemDirectory()
@@ -27,7 +27,12 @@ func codexCommand(path, key string) (*exec.Cmd, error) {
 		cmd = exec.Command(filepath.Join(system, "cmd.exe"))
 		cmd.Env = replaceEnv(replaceEnv(os.Environ(), keyEnvironment, key), wrapperEnvironment, path)
 		// Expand the path once from the environment so %, ! and & in it remain literal.
-		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `cmd.exe /d /s /v:off /c ""%LAZYAGENT_CODEX_CMD%""`}
+		cmdLine := `cmd.exe /d /s /v:off /c ""%LAZYAGENT_CODEX_CMD%"`
+		for _, arg := range extraArgs {
+			cmdLine += ` "` + arg + `"`
+		}
+		cmdLine += `"`
+		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: cmdLine}
 	}
 	return cmd, nil
 }

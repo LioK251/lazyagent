@@ -7,11 +7,11 @@ import (
 	"github.com/charmbracelet/x/term"
 )
 
-func codexCommand(path, key string) (*exec.Cmd, error) {
+func codexCommand(path, key string, extraArgs ...string) (*exec.Cmd, error) {
 	if err := validateKey(key); err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(path)
+	cmd := exec.Command(path, extraArgs...)
 	cmd.Env = replaceEnv(os.Environ(), keyEnvironment, key)
 	return cmd, nil
 }

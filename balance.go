@@ -370,18 +370,22 @@ func (c *balanceClient) check(ctx context.Context, items []profile) ([]balanceRe
 	var unit *big.Rat
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		scoped := c
-		if len(items) > 0 {
-			var err error
-			scoped, err = c.withProfileProxy(items[0])
+		for _, item := range items {
+			scoped, err := c.withProfileProxy(item)
 			if err != nil {
+				continue
+			}
+			unit = scoped.quotaPerUnit(ctx)
+			if scoped != c {
+				scoped.http.CloseIdleConnections()
+			}
+			if unit != nil || ctx.Err() != nil {
 				return
 			}
-			if scoped != c {
-				defer scoped.http.CloseIdleConnections()
-			}
 		}
-		unit = scoped.quotaPerUnit(ctx)
+		if len(items) == 0 || items[0].ProxyURL != "" {
+			unit = c.quotaPerUnit(ctx)
+		}
 	})
 	jobs := make(chan int)
 	for range min(3, len(items)) {

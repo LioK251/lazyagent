@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strconv"
 	"strings"
+
+	"github.com/charmbracelet/x/term"
 )
 
 const help = `lazyagent — API key profiles for an already configured Codex
@@ -241,6 +244,8 @@ func (a *app) remove(ctx context.Context, name string) error {
 	if err := a.store.remove(ctx, p.Profiles[i]); err != nil {
 		return err
 	}
+	delete(a.balances, p.Profiles[i].Name)
+	delete(a.logins, p.Profiles[i])
 	if !a.ui.inMenu {
 		a.ui.report("Profile removed: " + p.Profiles[i].Name)
 	}
@@ -296,6 +301,25 @@ func (a *app) account(ctx context.Context, name string) error {
 	return nil
 }
 
+func (a *app) maybeSetupAgentRouter(ctx context.Context) error {
+	if os.Getenv("LAZYAGENT_TEST_CHILD") != "" || a.ui == nil || a.ui.input == nil || !term.IsTerminal(a.ui.input.Fd()) {
+		return nil
+	}
+	path, status, _ := codexAgentRouterStatus()
+	if !status.ValidTOML || status.Ready() {
+		return nil
+	}
+	yes, err := a.ui.confirm(ctx, "AgentRouter is not configured in "+path+". Set it up automatically?")
+	if err != nil || !yes {
+		return err
+	}
+	if _, err := ensureAgentRouterConfig(ctx); err != nil {
+		return err
+	}
+	a.ui.provider = providerStatus()
+	return nil
+}
+
 func (a *app) run(ctx context.Context, name string) (int, error) {
 	path, err := findCodex()
 	if err != nil {
@@ -305,21 +329,41 @@ func (a *app) run(ctx context.Context, name string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	if err := a.maybeSetupAgentRouter(ctx); err != nil {
+		return 1, err
+	}
 	key, err := item.decrypt()
 	if err != nil {
 		return 1, err
 	}
 	defer clear(key)
-	cmd, err := codexCommand(path, string(key))
-	if err != nil {
-		return 1, err
+	var (
+		cmd *exec.Cmd
+		gw  *failoverGateway
+	)
+	if os.Getenv("LAZYAGENT_TEST_CHILD") == "" && providerStatus() == "AgentRouter" {
+		if started, gwErr := startFailoverGateway(a.store, item, agentRouterBaseURL(), a.balances, nil); gwErr == nil {
+			gw = started
+			defer gw.Close()
+			cmd, err = codexCommand(path, gw.sessionToken, "-c", "model_providers.AgentRouter.base_url="+gw.BaseURL())
+			if err != nil {
+				return 1, err
+			}
+			cmd.Env = loopbackNoProxyEnvironment(cmd.Env)
+		}
+	}
+	if cmd == nil {
+		cmd, err = codexCommand(path, string(key))
+		if err != nil {
+			return 1, err
+		}
+		proxy, err := item.proxy()
+		if err != nil {
+			return 1, err
+		}
+		cmd.Env = proxyEnvironment(cmd.Env, proxy)
 	}
 	defer func() { cmd.Env = nil }()
-	proxy, err := item.proxy()
-	if err != nil {
-		return 1, err
-	}
-	cmd.Env = proxyEnvironment(cmd.Env, proxy)
 	if a.pendingLogin(item) {
 		attempt := a.tryLogin(ctx, item)
 		if ctx.Err() != nil {

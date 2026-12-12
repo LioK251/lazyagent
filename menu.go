@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
@@ -82,7 +83,9 @@ func (m menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.group.Description(m.app.ui.notice)
 		m.app.refreshHeader(m.profiles)
 		m.group.Title(m.app.ui.heading())
-		m.profileSelect.Options(m.options()[:len(m.profiles.Profiles)]...)
+		if m.profileSelect != nil {
+			m.profileSelect.Options(m.options()[:len(m.profiles.Profiles)]...)
+		}
 		return m, tea.Batch(m.checkBalances(), m.app.ui.noticeExpiry())
 	}
 	if ready, ok := msg.(balancesReady); ok {
@@ -96,7 +99,9 @@ func (m menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.app.refreshHeader(m.profiles)
 		m.group.Title(m.app.ui.heading())
-		m.profileSelect.Options(m.options()[:len(m.profiles.Profiles)]...)
+		if m.profileSelect != nil {
+			m.profileSelect.Options(m.options()[:len(m.profiles.Profiles)]...)
+		}
 	}
 	if size, ok := msg.(tea.WindowSizeMsg); ok {
 		m.app.ui.width, m.app.ui.height = min(76, max(1, size.Width-2)), size.Height
@@ -104,7 +109,15 @@ func (m menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.group.Title(m.app.ui.heading())
 	}
 	if key, ok := msg.(tea.KeyPressMsg); ok {
-		field := m.form.GetFocusedField().(*huh.Select[int])
+		field, ok := m.form.GetFocusedField().(*huh.Select[int])
+		if !ok {
+			updated, cmd := m.form.Update(msg)
+			m.form = updated.(*huh.Form)
+			if m.form.State != huh.StateNormal {
+				return m, tea.Quit
+			}
+			return m, cmd
+		}
 		pressed := key.String()
 		switch pressed {
 		case "enter":
@@ -196,7 +209,13 @@ func (a *app) selectMain(ctx context.Context, p profiles, choices []choice, sele
 	model := a.newMenu(ctx, p, choices, selected)
 	model.startup = startup
 	finished, err := tea.NewProgram(model, tea.WithContext(ctx), tea.WithInput(a.ui.input), tea.WithOutput(a.ui.output)).Run()
-	if err != nil || finished.(menuModel).form.State == huh.StateAborted {
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, errAborted
+		}
+		return 0, errors.New("could not open the menu; try lazy --plain")
+	}
+	if finished.(menuModel).form.State == huh.StateAborted {
 		return 0, errAborted
 	}
 	return finished.(menuModel).result, nil

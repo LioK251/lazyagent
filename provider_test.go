@@ -62,3 +62,65 @@ func TestPlainMenuSwitchesProvider(t *testing.T) {
 		t.Fatalf("config was not restored: %v", err)
 	}
 }
+
+func TestAgentRouterConfigCheckAndAutoSetup(t *testing.T) {
+	// Customized config (different model, reasoning effort, extra models, single quotes) must be recognized as Ready.
+	custom := `
+model = "gemini-4-neon1"
+model_provider = 'AgentRouter'
+model_reasoning_effort = "xhigh"
+service_tier = "default"
+plan_mode_reasoning_effort = "xhigh"
+
+[model_providers.AgentRouter]
+base_url = "https://agentrouter.org/v1"
+env_key = "CODEX_GATEWAY_API_KEY"
+name = "AgentRouter"
+wire_api = "responses"
+
+[model_providers.AgentRouter.models]
+"gemini-4-neon1" = { name = "Gemini 4 Neon 1" }
+`
+	if st := checkAgentRouterConfig([]byte(custom)); !st.Ready() || !st.Active {
+		t.Fatalf("customized valid AgentRouter config was not recognized as Ready: %+v", st)
+	}
+
+	// Empty config should be populated with defaults and pass Ready().
+	created, err := applyAgentRouterConfig(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := checkAgentRouterConfig(created); !st.Ready() || !st.Active {
+		t.Fatalf("created config is not Ready: %+v\n%s", st, string(created))
+	}
+
+	// Existing user settings (like custom model and unrelated tables) must be preserved.
+	existing := `model = "my-custom-model"
+[mcp_servers.demo]
+command = "node"
+`
+	merged, err := applyAgentRouterConfig([]byte(existing))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(merged), `model = "my-custom-model"`) || !strings.Contains(string(merged), `[mcp_servers.demo]`) {
+		t.Fatalf("applyAgentRouterConfig clobbered existing user config:\n%s", string(merged))
+	}
+	if st := checkAgentRouterConfig(merged); !st.Ready() {
+		t.Fatalf("merged config is not Ready: %+v\n%s", st, string(merged))
+	}
+
+	// End-to-end ensureAgentRouterConfig on a missing file in CODEX_HOME.
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	writtenPath, err := ensureAgentRouterConfig(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agentRouterBaseURL() != defaultAgentRouterBaseURL {
+		t.Fatalf("unexpected base URL: %q", agentRouterBaseURL())
+	}
+	if _, st, exists := codexAgentRouterStatus(); !exists || !st.Ready() || writtenPath != filepath.Join(home, "config.toml") {
+		t.Fatalf("ensureAgentRouterConfig did not create a valid config: exists=%v status=%+v", exists, st)
+	}
+}

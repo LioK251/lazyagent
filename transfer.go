@@ -349,6 +349,9 @@ func (a *app) exportProfiles(ctx context.Context, path string) error {
 	if err := writeProfileExport(path, data); err != nil {
 		return err
 	}
+	if !a.ui.inMenu {
+		a.ui.report("Profiles exported to " + path)
+	}
 	return nil
 }
 
@@ -394,6 +397,9 @@ func (a *app) importProfiles(ctx context.Context, path string) error {
 	}
 	if err := a.store.importProfiles(ctx, incoming, p); err != nil {
 		return err
+	}
+	if !a.ui.inMenu {
+		a.ui.report("Profiles imported from " + path)
 	}
 	return nil
 }
