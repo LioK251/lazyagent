@@ -33,9 +33,14 @@ type profile struct {
 }
 
 type profiles struct {
-	Version  int       `json:"version"`
-	Last     string    `json:"last_selected,omitempty"`
-	Profiles []profile `json:"profiles"`
+	Version      int       `json:"version"`
+	Last         string    `json:"last_selected,omitempty"`
+	AutoFailover *bool     `json:"auto_failover,omitempty"`
+	Profiles     []profile `json:"profiles"`
+}
+
+func (p profiles) failoverEnabled() bool {
+	return p.AutoFailover == nil || *p.AutoFailover
 }
 
 type store struct{ path string }
@@ -336,6 +341,16 @@ func (s store) setLogin(ctx context.Context, previous profile, username, passwor
 		p.Profiles[i].LoginUsername, p.Profiles[i].LoginPassword = username, encrypted
 		return nil
 	})
+}
+
+func (s store) toggleAutoFailover(ctx context.Context) (bool, error) {
+	var next bool
+	err := s.update(ctx, func(p *profiles) error {
+		next = !p.failoverEnabled()
+		p.AutoFailover = &next
+		return nil
+	})
+	return next, err
 }
 
 func (s store) selectProfile(ctx context.Context, name string) (profile, error) {

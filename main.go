@@ -341,7 +341,11 @@ func (a *app) run(ctx context.Context, name string) (int, error) {
 		cmd *exec.Cmd
 		gw  *failoverGateway
 	)
-	if os.Getenv("LAZYAGENT_TEST_CHILD") == "" && providerStatus() == "AgentRouter" {
+	autoFailover := true
+	if loaded, loadErr := a.store.load(ctx); loadErr == nil {
+		autoFailover = loaded.failoverEnabled()
+	}
+	if autoFailover && os.Getenv("LAZYAGENT_TEST_CHILD") == "" && providerStatus() == "AgentRouter" {
 		if started, gwErr := startFailoverGateway(a.store, item, agentRouterBaseURL(), a.balances, nil); gwErr == nil {
 			gw = started
 			defer gw.Close()
@@ -427,6 +431,7 @@ const (
 	transferProfiles
 	dailyBonus
 	providerSwitch
+	failoverSwitch
 )
 
 func (a *app) manage(ctx context.Context, p profiles, options []choice, selected int) error {
@@ -501,6 +506,8 @@ func (a *app) menu(ctx context.Context) (int, error) {
 			err = a.transferProfiles(ctx)
 		case providerSwitch:
 			err = a.ui.switchProvider(ctx)
+		case failoverSwitch:
+			_, err = a.store.toggleAutoFailover(ctx)
 		case accountSettings, dailyBonus:
 			options = options[:len(p.Profiles)]
 			title := "Set up account balance"

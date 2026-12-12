@@ -6,10 +6,14 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestFailoverGatewaySeamlessSwitchAndSSE(t *testing.T) {
@@ -128,5 +132,33 @@ func TestFailoverGatewayPrefersPositiveBalanceAndHandlesAllExhausted(t *testing.
 	wantOrder := []string{"Bearer sk-1", "Bearer sk-3", "Bearer sk-2"}
 	if strings.Join(order, ",") != strings.Join(wantOrder, ",") {
 		t.Fatalf("unexpected failover order: got %v, want %v", order, wantOrder)
+	}
+}
+
+func TestMenuFailoverShortcutTogglesAndPersists(t *testing.T) {
+	s := testStore(t)
+	item := saveProfile(t, s, "work", "sk-test")
+	p := loadStore(t, s)
+	if !p.failoverEnabled() {
+		t.Fatal("auto-failover should default to enabled")
+	}
+	a := &app{store: s, ui: &ui{inMenu: true, input: os.Stdin, output: io.Discard, width: 76}}
+	m := a.newMenu(t.Context(), p, []choice{{item.Name, 0}, {"Manage profiles", manageProfiles}}, 0)
+	m.form.Init()
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "] auto-switch: on") {
+		t.Fatalf("initial auto-switch hint missing: %s", view)
+	}
+	updated, _ := m.Update(tea.KeyPressMsg{Code: ']', Text: `]`})
+	m = updated.(menuModel)
+	if *m.failover || loadStore(t, s).failoverEnabled() {
+		t.Fatal("] did not disable auto-failover")
+	}
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "] auto-switch: off") {
+		t.Fatalf("updated auto-switch off hint missing: %s", view)
+	}
+	updated, _ = m.Update(tea.KeyPressMsg{Code: ']', Text: `]`})
+	m = updated.(menuModel)
+	if !*m.failover || !loadStore(t, s).failoverEnabled() {
+		t.Fatal("] did not re-enable auto-failover")
 	}
 }

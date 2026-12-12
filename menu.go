@@ -8,7 +8,10 @@ import (
 	"charm.land/huh/v2"
 )
 
-const providerShortcut = `\`
+const (
+	providerShortcut = `\`
+	failoverShortcut = `]`
+)
 
 type menuModel struct {
 	app           *app
@@ -20,7 +23,16 @@ type menuModel struct {
 	choices       []choice
 	ctx           context.Context
 	startup       *loginBatch
+	failover      *bool
 	result        int
+}
+
+func menuHint(failover bool) string {
+	state := "off"
+	if failover {
+		state = "on"
+	}
+	return "↑/↓ select · Enter open · " + providerShortcut + " switch provider · " + failoverShortcut + " auto-switch: " + state + " · Esc exit"
 }
 
 func (m menuModel) options() []huh.Option[int] {
@@ -133,6 +145,22 @@ func (m menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.group.Title(u.heading())
 			return m, nil
+		case failoverShortcut:
+			enabled, err := m.app.store.toggleAutoFailover(m.ctx)
+			if err != nil {
+				m.app.ui.report("Error: " + err.Error())
+				m.group.Description(m.app.ui.noticeText())
+				return m, m.app.ui.noticeExpiry()
+			}
+			*m.failover = enabled
+			if m.profileSelect != nil {
+				m.profileSelect.Description(menuHint(enabled))
+			} else if m.actionSelect != nil {
+				m.actionSelect.Description(menuHint(enabled))
+			}
+			updated, cmd := m.form.Update(nil)
+			m.form = updated.(*huh.Form)
+			return m, cmd
 		}
 		direction := 0
 		switch pressed {
@@ -176,8 +204,9 @@ func (m menuModel) View() tea.View {
 }
 
 func (a *app) newMenu(ctx context.Context, p profiles, choices []choice, selected int) menuModel {
-	const hint = "↑/↓ select · Enter open · " + providerShortcut + " switch provider · Esc exit"
-	model := menuModel{app: a, profiles: p, choices: choices, ctx: ctx, result: selected}
+	failover := p.failoverEnabled()
+	hint := menuHint(failover)
+	model := menuModel{app: a, profiles: p, choices: choices, ctx: ctx, failover: &failover, result: selected}
 	options := model.options()
 	n := len(p.Profiles)
 	model.actionSelect = huh.NewSelect[int]().Title("Actions").Options(options[n:]...).Height(len(options) - n + 1)
@@ -202,7 +231,11 @@ func (a *app) selectMain(ctx context.Context, p profiles, choices []choice, sele
 		if len(p.Profiles) == 0 {
 			title = "No profiles yet — add a key or import profiles"
 		}
-		return a.ui.selectChoice(ctx, title, append(choices, choice{"Switch provider", providerSwitch}), selected)
+		state := "off"
+		if p.failoverEnabled() {
+			state = "on"
+		}
+		return a.ui.selectChoice(ctx, title, append(choices, choice{"Switch provider", providerSwitch}, choice{"Toggle auto-switch (" + state + ")", failoverSwitch}), selected)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
