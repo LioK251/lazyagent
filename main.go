@@ -14,12 +14,16 @@ import (
 	"github.com/charmbracelet/x/term"
 )
 
-const help = `lazyagent — API key profiles for an already configured Codex
+const help = `lazyagent — API key profiles for Codex and AGY (Antigravity CLI)
 
   lazy                      Open the profile menu
   lazy add <name>           Save a key using hidden input
   lazy list                 List profiles; [*] marks the last used profile
-  lazy run [name]           Run a profile, or the last used profile
+  lazy run [name] [-- ...]  Run a profile (or last used); pass extra flags after --
+  lazy router [Codex|AGY]   Show or switch router (Codex or AGY)
+  lazy agentrouter [on|off] Show or toggle AgentRouter usage (alias: ar)
+  lazy model [name]         Choose or set model for the active mode ("default" clears)
+  lazy setup [codex|agy]    Configure AgentRouter for Codex and/or AGY
   lazy balance [name]       Check one profile or all profiles
   lazy account <name>       Add console credentials for account balance
   lazy login <name>         Set up automatic daily bonus login
@@ -36,12 +40,33 @@ Enter keys and passwords only in hidden prompts, never as arguments.
 `
 
 type app struct {
-	store    store
-	ui       *ui
-	console  consoleState
-	balances map[string]cachedBalance
-	client   *balanceClient
-	logins   map[profile]loginAttempt
+	store       store
+	ui          *ui
+	console     consoleState
+	balances    map[string]cachedBalance
+	client      *balanceClient
+	logins      map[profile]loginAttempt
+	models      []modelInfo
+	nativeUsage map[string]string
+}
+
+func (a *app) refreshNativeUsageHeader() {
+	if a.ui == nil {
+		return
+	}
+	if a.ui.agentRouter || (a.ui.provider != routerCodex && a.ui.provider != routerAGY) {
+		a.ui.nativeUsage = ""
+		return
+	}
+	if cached, ok := a.nativeUsage[a.ui.provider]; ok && cached != "" {
+		a.ui.nativeUsage = cached
+		return
+	}
+	if a.client != nil {
+		a.ui.nativeUsage = "checking usage…"
+	} else {
+		a.ui.nativeUsage = ""
+	}
 }
 
 type cachedBalance struct {
@@ -123,38 +148,101 @@ func entry(args []string) int {
 	return code
 }
 
+func splitPassthroughArgs(args []string) ([]string, []string) {
+	for i, arg := range args {
+		if arg == "--" {
+			return args[:i], args[i+1:]
+		}
+	}
+	return args, nil
+}
+
 func validArgs(args []string) bool {
-	if len(args) == 0 {
+	cmdArgs, extra := splitPassthroughArgs(args)
+	if len(extra) > 0 {
+		if len(cmdArgs) == 0 || cmdArgs[0] != "run" {
+			return false
+		}
+	}
+	if len(cmdArgs) == 0 {
 		return true
 	}
-	switch args[0] {
+	switch cmdArgs[0] {
 	case "add", "remove", "account", "proxy", "login":
-		return len(args) == 2 && validateName(args[1]) == nil
+		return len(cmdArgs) == 2 && validateName(cmdArgs[1]) == nil
 	case "run", "balance":
-		return len(args) == 1 || (len(args) == 2 && validateName(args[1]) == nil)
+		return len(cmdArgs) == 1 || (len(cmdArgs) == 2 && validateName(cmdArgs[1]) == nil)
+	case "model":
+		if len(cmdArgs) == 1 {
+			return true
+		}
+		if len(cmdArgs) != 2 {
+			return false
+		}
+		v := strings.ToLower(strings.TrimSpace(cmdArgs[1]))
+		return v == "default" || v == "clear" || v == "-" || validateModelName(cmdArgs[1]) == nil
+	case "router":
+		if len(cmdArgs) == 1 {
+			return true
+		}
+		if len(cmdArgs) != 2 {
+			return false
+		}
+		_, ok := parseRouterName(cmdArgs[1])
+		return ok
+	case "agentrouter", "ar":
+		if len(cmdArgs) == 1 {
+			return true
+		}
+		if len(cmdArgs) != 2 {
+			return false
+		}
+		switch strings.ToLower(strings.TrimSpace(cmdArgs[1])) {
+		case "on", "off", "toggle", "true", "false":
+			return true
+		}
+		return false
+	case "setup":
+		if len(cmdArgs) == 1 {
+			return true
+		}
+		if len(cmdArgs) != 2 {
+			return false
+		}
+		_, ok := parseRouterName(cmdArgs[1])
+		return ok || strings.EqualFold(strings.TrimSpace(cmdArgs[1]), "all")
 	case "list", "install":
-		return len(args) == 1
+		return len(cmdArgs) == 1
 	case "export", "extract", "import":
-		return len(args) == 2 && validateFilePath(args[1]) == nil
+		return len(cmdArgs) == 2 && validateFilePath(cmdArgs[1]) == nil
 	}
 	return false
 }
 
 func (a *app) execute(ctx context.Context, args []string) (int, error) {
-	if len(args) == 0 {
+	cmdArgs, extra := splitPassthroughArgs(args)
+	if len(cmdArgs) == 0 {
 		return a.menu(ctx)
 	}
 	name := ""
-	if len(args) == 2 {
-		name = args[1]
+	if len(cmdArgs) == 2 {
+		name = cmdArgs[1]
 	}
-	switch args[0] {
+	switch cmdArgs[0] {
 	case "add":
 		return 0, a.add(ctx, name)
 	case "remove":
 		return 0, a.remove(ctx, name)
 	case "run":
-		return a.run(ctx, name)
+		return a.run(ctx, name, extra...)
+	case "model":
+		return 0, a.setModelCommand(ctx, name)
+	case "router":
+		return 0, a.setRouterCommand(ctx, name)
+	case "agentrouter", "ar":
+		return 0, a.setAgentRouterCommand(ctx, name)
+	case "setup":
+		return 0, a.setupCommand(ctx, name)
 	case "balance":
 		return 0, a.balance(ctx, name)
 	case "account":
@@ -316,11 +404,69 @@ func (a *app) maybeSetupAgentRouter(ctx context.Context) error {
 	if _, err := ensureAgentRouterConfig(ctx); err != nil {
 		return err
 	}
-	a.ui.provider = providerStatus()
+	a.ui.agentRouter = true
 	return nil
 }
 
-func (a *app) run(ctx context.Context, name string) (int, error) {
+func (a *app) maybeSetupAGY(ctx context.Context) (string, error) {
+	path, status, _ := agyAgentRouterStatus()
+	if status.Ready {
+		return path, nil
+	}
+	if os.Getenv("LAZYAGENT_TEST_CHILD") != "" || a.ui == nil || a.ui.input == nil || !term.IsTerminal(a.ui.input.Fd()) {
+		return "", nil
+	}
+	if !status.ValidJSON {
+		return "", fmt.Errorf("AGY config %s contains invalid JSON", path)
+	}
+	yes, err := a.ui.confirm(ctx, "AgentRouter is not configured for AGY in "+path+". Set it up automatically?")
+	if err != nil {
+		return "", err
+	}
+	if !yes {
+		return "", nil
+	}
+	return ensureAGYConfig(ctx)
+}
+
+func codexAgentRouterArgs(baseURL, model string, extraArgs ...string) []string {
+	args := []string{
+		"--no-daemon",
+		"-c", "model_provider=AgentRouter",
+		"-c", "model_providers.AgentRouter.name=AgentRouter",
+		"-c", "model_providers.AgentRouter.base_url=" + baseURL,
+		"-c", "model_providers.AgentRouter.env_key=" + keyEnvironment,
+		"-c", "model_providers.AgentRouter.wire_api=responses",
+	}
+	if model != "" {
+		args = append(args, "-c", "model="+model)
+	}
+	return append(args, extraArgs...)
+}
+
+func codexDirectArgs(model string, extraArgs ...string) []string {
+	args := []string{"--no-daemon"}
+	if model != "" {
+		args = append(args, "-m", model)
+	}
+	return append(args, extraArgs...)
+}
+
+func (a *app) run(ctx context.Context, name string, extraArgs ...string) (int, error) {
+	loaded, loadErr := a.store.load(ctx)
+	router := routerCodex
+	useAR := providerStatus() == legacyRouterAgentRouter
+	model := ""
+	autoFailover := true
+	if loadErr == nil {
+		router = loaded.activeRouter()
+		useAR = loaded.useAgentRouter()
+		model = loaded.modelFor(router, useAR)
+		autoFailover = loaded.failoverEnabled()
+	}
+	if router == routerAGY {
+		return a.runAGY(ctx, name, useAR, model, autoFailover, extraArgs...)
+	}
 	path, err := findCodex()
 	if err != nil {
 		return 1, err
@@ -329,8 +475,10 @@ func (a *app) run(ctx context.Context, name string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	if err := a.maybeSetupAgentRouter(ctx); err != nil {
-		return 1, err
+	if useAR {
+		if err := a.maybeSetupAgentRouter(ctx); err != nil {
+			return 1, err
+		}
 	}
 	key, err := item.decrypt()
 	if err != nil {
@@ -341,15 +489,13 @@ func (a *app) run(ctx context.Context, name string) (int, error) {
 		cmd *exec.Cmd
 		gw  *failoverGateway
 	)
-	autoFailover := true
-	if loaded, loadErr := a.store.load(ctx); loadErr == nil {
-		autoFailover = loaded.failoverEnabled()
-	}
-	if autoFailover && os.Getenv("LAZYAGENT_TEST_CHILD") == "" && providerStatus() == "AgentRouter" {
+	isTestChild := os.Getenv("LAZYAGENT_TEST_CHILD") != ""
+	if autoFailover && !isTestChild && useAR {
 		if started, gwErr := startFailoverGateway(a.store, item, agentRouterBaseURL(), a.balances, nil); gwErr == nil {
 			gw = started
 			defer gw.Close()
-			cmd, err = codexCommand(path, gw.sessionToken, "-c", "model_providers.AgentRouter.base_url="+gw.BaseURL())
+			args := codexAgentRouterArgs(gw.BaseURL(), model, extraArgs...)
+			cmd, err = codexCommand(path, gw.sessionToken, args...)
 			if err != nil {
 				return 1, err
 			}
@@ -357,7 +503,17 @@ func (a *app) run(ctx context.Context, name string) (int, error) {
 		}
 	}
 	if cmd == nil {
-		cmd, err = codexCommand(path, string(key))
+		var args []string
+		if !isTestChild {
+			if useAR {
+				args = codexAgentRouterArgs(agentRouterBaseURL(), model, extraArgs...)
+			} else {
+				args = codexDirectArgs(model, extraArgs...)
+			}
+		} else {
+			args = extraArgs
+		}
+		cmd, err = codexCommand(path, string(key), args...)
 		if err != nil {
 			return 1, err
 		}
@@ -382,6 +538,337 @@ func (a *app) run(ctx context.Context, name string) (int, error) {
 	}
 	a.console.restore()
 	return runChild(cmd, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func (a *app) runAGY(ctx context.Context, name string, useAR bool, model string, autoFailover bool, extraArgs ...string) (int, error) {
+	path, err := findAGY()
+	if err != nil {
+		return 1, err
+	}
+	if !useAR {
+		cmd, err := agyDirectCommand(path, model, extraArgs...)
+		if err != nil {
+			return 1, err
+		}
+		if item, selErr := a.store.selectProfile(ctx, name); selErr == nil {
+			if proxy, pErr := item.proxy(); pErr == nil {
+				cmd.Env = proxyEnvironment(cmd.Env, proxy)
+			}
+		}
+		defer func() { cmd.Env = nil }()
+		if ctx.Err() != nil {
+			return 130, errAborted
+		}
+		a.console.restore()
+		return runChild(cmd, os.Stdin, os.Stdout, os.Stderr)
+	}
+	item, err := a.store.selectProfile(ctx, name)
+	if err != nil {
+		return 1, err
+	}
+	settingsPath, err := a.maybeSetupAGY(ctx)
+	if err != nil {
+		return 1, err
+	}
+	key, err := item.decrypt()
+	if err != nil {
+		return 1, err
+	}
+	defer clear(key)
+	var (
+		cmd *exec.Cmd
+		gw  *failoverGateway
+	)
+	if autoFailover && os.Getenv("LAZYAGENT_TEST_CHILD") == "" {
+		if started, gwErr := startFailoverGateway(a.store, item, agentRouterOrigin, a.balances, nil); gwErr == nil {
+			gw = started
+			defer gw.Close()
+			cmd, err = agyCommand(path, gw.sessionToken, gw.BaseURL(), settingsPath, model, extraArgs...)
+			if err != nil {
+				return 1, err
+			}
+			cmd.Env = loopbackNoProxyEnvironment(cmd.Env)
+		}
+	}
+	if cmd == nil {
+		cmd, err = agyCommand(path, string(key), agentRouterOrigin, settingsPath, model, extraArgs...)
+		if err != nil {
+			return 1, err
+		}
+		proxy, err := item.proxy()
+		if err != nil {
+			return 1, err
+		}
+		cmd.Env = proxyEnvironment(cmd.Env, proxy)
+	}
+	defer func() { cmd.Env = nil }()
+	if a.pendingLogin(item) {
+		attempt := a.tryLogin(ctx, item)
+		if ctx.Err() != nil {
+			return 130, errAborted
+		}
+		launchUI := *a.ui
+		launchUI.inMenu = false
+		launchUI.notify(ctx, item.Name+": "+attempt.message())
+	}
+	if ctx.Err() != nil {
+		return 130, errAborted
+	}
+	a.console.restore()
+	return runChild(cmd, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func modelChoiceLabel(model string) string {
+	if model == "" {
+		return "[m] Switch model (default)"
+	}
+	return "[m] Switch model (" + model + ")"
+}
+
+func (a *app) cycleRouter(ctx context.Context) error {
+	current := a.ui.provider
+	if !isValidRouter(current) {
+		current = routerCodex
+	}
+	next := nextRouter(current)
+	if a.store.path != "" {
+		if err := a.store.setRouter(ctx, next); err != nil {
+			return err
+		}
+		if p, err := a.store.load(ctx); err == nil {
+			a.ui.agentRouter = p.useAgentRouter()
+			a.ui.model = p.modelFor(next, a.ui.agentRouter)
+		}
+	}
+	a.ui.provider = next
+	return nil
+}
+
+func (a *app) toggleAgentRouter(ctx context.Context) (bool, error) {
+	var next bool
+	if a.store.path != "" {
+		var err error
+		next, err = a.store.toggleAgentRouter(ctx)
+		if err != nil {
+			return false, err
+		}
+		syncCodexProvider(ctx, next)
+		if p, err := a.store.load(ctx); err == nil {
+			a.ui.provider = p.activeRouter()
+			a.ui.model = p.modelFor(a.ui.provider, next)
+		}
+	} else {
+		next = !a.ui.agentRouter
+		syncCodexProvider(ctx, next)
+	}
+	a.ui.agentRouter = next
+	return next, nil
+}
+
+func (a *app) selectModel(ctx context.Context) error {
+	p, err := a.store.load(ctx)
+	if err != nil {
+		return err
+	}
+	router := p.activeRouter()
+	useAR := p.useAgentRouter()
+	currentModel := p.modelFor(router, useAR)
+	a.refreshHeader(p)
+	a.ui.provider = router
+	a.ui.agentRouter = useAR
+	a.ui.model = currentModel
+
+	if len(a.models) == 0 && a.client != nil && useAR {
+		if fetched, fetchErr := a.client.fetchModels(ctx, p.Profiles); fetchErr == nil && len(fetched) > 0 {
+			a.models = fetched
+		}
+	}
+
+	opts := modelsForRouter(router, useAR, a.models, codexConfigModels())
+	// Ensure the currently saved custom model appears in the picker if not already listed.
+	if currentModel != "" {
+		found := false
+		for _, opt := range opts {
+			if strings.EqualFold(opt.ID, currentModel) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			opts = append(opts, modelOption{ID: currentModel, Label: currentModel + "  (current)"})
+		}
+	}
+
+	const customModelChoice = -100
+	choices := make([]choice, 0, len(opts)+1)
+	selected := 0
+	for i, opt := range opts {
+		label := opt.Label
+		if strings.EqualFold(opt.ID, currentModel) {
+			label = "[*] " + label
+			selected = i
+		} else {
+			label = "    " + label
+		}
+		choices = append(choices, choice{label: label, value: i})
+	}
+	choices = append(choices, choice{label: "[+] Custom model…", value: customModelChoice})
+
+	targetTitle := router
+	if useAR {
+		targetTitle += " (AgentRouter)"
+	}
+	picked, err := a.ui.selectChoice(ctx, "Model for "+targetTitle, choices, selected)
+	if err != nil {
+		return err
+	}
+	var chosen string
+	if picked == customModelChoice {
+		chosen, err = a.ui.inputField(ctx, "Model ID for "+targetTitle, "For example: deepseek-v4.1-flash or gemini-4-neon", false, validateModelName)
+		if err != nil {
+			return err
+		}
+	} else {
+		chosen = opts[picked].ID
+	}
+	if err := a.store.setModel(ctx, router, useAR, chosen); err != nil {
+		return err
+	}
+	a.ui.model = chosen
+	if !a.ui.inMenu {
+		if chosen == "" {
+			a.ui.report("Model for " + targetTitle + " reset to default.")
+		} else {
+			a.ui.report("Model for " + targetTitle + " set to " + chosen + ".")
+		}
+	}
+	return nil
+}
+
+func (a *app) setModelCommand(ctx context.Context, name string) error {
+	if name == "" {
+		return a.selectModel(ctx)
+	}
+	p, err := a.store.load(ctx)
+	if err != nil {
+		return err
+	}
+	router := p.activeRouter()
+	useAR := p.useAgentRouter()
+	chosen := strings.TrimSpace(name)
+	switch strings.ToLower(chosen) {
+	case "default", "clear", "-":
+		chosen = ""
+	}
+	if err := a.store.setModel(ctx, router, useAR, chosen); err != nil {
+		return err
+	}
+	targetTitle := router
+	if useAR {
+		targetTitle += " (AgentRouter)"
+	}
+	if chosen == "" {
+		a.ui.report("Model for " + targetTitle + " reset to default.")
+	} else {
+		a.ui.report("Model for " + targetTitle + " set to " + chosen + ".")
+	}
+	return nil
+}
+
+func (a *app) setRouterCommand(ctx context.Context, name string) error {
+	p, err := a.store.load(ctx)
+	if err != nil {
+		return err
+	}
+	if name == "" {
+		router := p.activeRouter()
+		useAR := p.useAgentRouter()
+		model := p.modelFor(router, useAR)
+		arLabel := "direct"
+		if useAR {
+			arLabel = "AgentRouter"
+		}
+		if model == "" {
+			fmt.Fprintf(a.ui.output, "%s (%s, default model)\n", router, arLabel)
+		} else {
+			fmt.Fprintf(a.ui.output, "%s (%s, %s)\n", router, arLabel, model)
+		}
+		return nil
+	}
+	target, ok := parseRouterName(name)
+	if !ok {
+		return errors.New("unknown router; choose Codex or AGY")
+	}
+	if err := a.store.setRouter(ctx, target); err != nil {
+		return err
+	}
+	a.ui.report("Router set to " + target + ".")
+	return nil
+}
+
+func (a *app) setAgentRouterCommand(ctx context.Context, arg string) error {
+	p, err := a.store.load(ctx)
+	if err != nil {
+		return err
+	}
+	if arg == "" {
+		if p.useAgentRouter() {
+			fmt.Fprintln(a.ui.output, "AgentRouter: on")
+		} else {
+			fmt.Fprintln(a.ui.output, "AgentRouter: off")
+		}
+		return nil
+	}
+	var next bool
+	switch strings.ToLower(strings.TrimSpace(arg)) {
+	case "on", "true":
+		next = true
+	case "off", "false":
+		next = false
+	case "toggle":
+		next = !p.useAgentRouter()
+	default:
+		return errors.New("use on, off, or toggle")
+	}
+	if err := a.store.setAgentRouter(ctx, next); err != nil {
+		return err
+	}
+	syncCodexProvider(ctx, next)
+	if next {
+		a.ui.report("AgentRouter enabled.")
+	} else {
+		a.ui.report("AgentRouter disabled.")
+	}
+	return nil
+}
+
+func (a *app) setupCommand(ctx context.Context, target string) error {
+	runCodex, runAGY := true, true
+	if target != "" && !strings.EqualFold(strings.TrimSpace(target), "all") {
+		router, ok := parseRouterName(target)
+		if !ok {
+			return errors.New("unknown target; choose codex, agy, or all")
+		}
+		runCodex = router == routerCodex
+		runAGY = router == routerAGY
+	}
+	var done []string
+	if runCodex {
+		path, err := ensureAgentRouterConfig(ctx)
+		if err != nil {
+			return err
+		}
+		done = append(done, "Codex: "+path)
+	}
+	if runAGY {
+		path, err := ensureAGYConfig(ctx)
+		if err != nil {
+			return err
+		}
+		done = append(done, "AGY: "+path)
+	}
+	a.ui.report("AgentRouter configured (" + strings.Join(done, " · ") + ").")
+	return nil
 }
 
 func (a *app) balance(ctx context.Context, name string) error {
@@ -430,7 +917,9 @@ const (
 	accountSettings
 	transferProfiles
 	dailyBonus
+	modelSwitch
 	providerSwitch
+	agentRouterSwitch
 	failoverSwitch
 )
 
@@ -479,20 +968,31 @@ func (a *app) menu(ctx context.Context) (int, error) {
 			}
 		}
 		a.refreshHeader(p)
-		a.ui.provider = providerStatus()
+		a.ui.provider = p.activeRouter()
+		a.ui.agentRouter = p.useAgentRouter()
+		a.ui.model = p.modelFor(a.ui.provider, a.ui.agentRouter)
+		if a.ui.plain && !a.ui.agentRouter && a.client != nil {
+			if a.nativeUsage == nil {
+				a.nativeUsage = make(map[string]string)
+			}
+			if _, ok := a.nativeUsage[a.ui.provider]; !ok {
+				a.nativeUsage[a.ui.provider] = fetchNativeUsage(ctx, a.ui.provider)
+			}
+		}
+		a.refreshNativeUsageHeader()
 		if a.ui.plain {
 			a.ui.header()
 		}
-		options := make([]choice, 0, len(p.Profiles)+5)
+		options := make([]choice, 0, len(p.Profiles)+6)
 		for i, item := range p.Profiles {
 			options = append(options, choice{a.profileChoiceLabel(item, a.ui.current), i})
 		}
 		selected := max(0, p.find(p.Last))
 		if len(p.Profiles) == 0 {
-			options = append(options, choice{"[+] Add key", manageProfiles}, choice{"[↔] Export / Import", transferProfiles})
+			options = append(options, choice{"[+] Add key", manageProfiles}, choice{"[↔] Export / Import", transferProfiles}, choice{modelChoiceLabel(a.ui.model), modelSwitch})
 			selected = manageProfiles
 		} else {
-			options = append(options, choice{"[±] Manage profiles", manageProfiles}, choice{"[=] Set up account balance", accountSettings}, choice{"[↔] Export / Import", transferProfiles}, choice{"[!] Set up daily bonus", dailyBonus})
+			options = append(options, choice{"[±] Manage profiles", manageProfiles}, choice{"[=] Set up account balance", accountSettings}, choice{"[↔] Export / Import", transferProfiles}, choice{"[!] Set up daily bonus", dailyBonus}, choice{modelChoiceLabel(a.ui.model), modelSwitch})
 		}
 		action, err := a.selectMain(ctx, p, options, selected, startup)
 		if err != nil {
@@ -504,8 +1004,12 @@ func (a *app) menu(ctx context.Context) (int, error) {
 			err = a.manage(ctx, p, options[:len(p.Profiles)], selected)
 		case transferProfiles:
 			err = a.transferProfiles(ctx)
+		case modelSwitch:
+			err = a.selectModel(ctx)
 		case providerSwitch:
-			err = a.ui.switchProvider(ctx)
+			err = a.cycleRouter(ctx)
+		case agentRouterSwitch:
+			_, err = a.toggleAgentRouter(ctx)
 		case failoverSwitch:
 			_, err = a.store.toggleAutoFailover(ctx)
 		case accountSettings, dailyBonus:

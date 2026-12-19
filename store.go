@@ -33,14 +33,84 @@ type profile struct {
 }
 
 type profiles struct {
-	Version      int       `json:"version"`
-	Last         string    `json:"last_selected,omitempty"`
-	AutoFailover *bool     `json:"auto_failover,omitempty"`
-	Profiles     []profile `json:"profiles"`
+	Version      int               `json:"version"`
+	Last         string            `json:"last_selected,omitempty"`
+	AutoFailover *bool             `json:"auto_failover,omitempty"`
+	AgentRouter  *bool             `json:"agent_router,omitempty"`
+	Router       string            `json:"router,omitempty"`
+	Models       map[string]string `json:"models,omitempty"`
+	Profiles     []profile         `json:"profiles"`
 }
 
 func (p profiles) failoverEnabled() bool {
 	return p.AutoFailover == nil || *p.AutoFailover
+}
+
+func (p profiles) activeRouter() string {
+	if p.Router == routerAGY {
+		return routerAGY
+	}
+	return routerCodex
+}
+
+func (p profiles) useAgentRouter() bool {
+	if p.AgentRouter != nil {
+		return *p.AgentRouter
+	}
+	if p.Router == legacyRouterAgentRouter {
+		return true
+	}
+	return providerStatus() == legacyRouterAgentRouter
+}
+
+func modelSlotKey(router string, useAgentRouter bool) string {
+	if router != routerAGY {
+		router = routerCodex
+	}
+	if useAgentRouter {
+		return router + "+AgentRouter"
+	}
+	return router
+}
+
+func (p profiles) modelFor(router string, useAgentRouter bool) string {
+	if p.Models == nil {
+		return ""
+	}
+	key := modelSlotKey(router, useAgentRouter)
+	if v, ok := p.Models[key]; ok {
+		return v
+	}
+	// Backward compatibility with previous per-router keys.
+	if router == routerCodex && useAgentRouter {
+		return p.Models[legacyRouterAgentRouter]
+	}
+	if router == routerAGY && useAgentRouter {
+		return p.Models[routerAGY]
+	}
+	return ""
+}
+
+func isValidModelSlotKey(key string) bool {
+	switch key {
+	case routerCodex, routerAGY, legacyRouterAgentRouter,
+		routerCodex + "+AgentRouter", routerAGY + "+AgentRouter":
+		return true
+	default:
+		return false
+	}
+}
+
+func validateModelName(model string) error {
+	if len(model) == 0 || len(model) > 128 {
+		return errors.New("model names must contain 1–128 characters")
+	}
+	for _, c := range []byte(model) {
+		if c < 33 || c > 126 {
+			return errors.New("model names must contain only printable ASCII characters without spaces")
+		}
+	}
+	return nil
 }
 
 type store struct{ path string }
@@ -204,6 +274,14 @@ func (s store) read() (profiles, error) {
 	if p.Last != "" && p.find(p.Last) < 0 {
 		return profiles{}, errCorruptStore
 	}
+	if p.Router != "" && !isValidRouter(p.Router) && p.Router != legacyRouterAgentRouter {
+		return profiles{}, errCorruptStore
+	}
+	for key, model := range p.Models {
+		if !isValidModelSlotKey(key) || (model != "" && validateModelName(model) != nil) {
+			return profiles{}, errCorruptStore
+		}
+	}
 	return p, nil
 }
 
@@ -351,6 +429,73 @@ func (s store) toggleAutoFailover(ctx context.Context) (bool, error) {
 		return nil
 	})
 	return next, err
+}
+
+func (s store) setRouter(ctx context.Context, router string) error {
+	if !isValidRouter(router) {
+		return errors.New("unknown router; choose Codex or AGY")
+	}
+	return s.update(ctx, func(p *profiles) error {
+		p.Router = router
+		return nil
+	})
+}
+
+func (s store) setAgentRouter(ctx context.Context, enabled bool) error {
+	return s.update(ctx, func(p *profiles) error {
+		v := enabled
+		p.AgentRouter = &v
+		if p.Router == legacyRouterAgentRouter {
+			p.Router = routerCodex
+		}
+		return nil
+	})
+}
+
+func (s store) toggleAgentRouter(ctx context.Context) (bool, error) {
+	var next bool
+	err := s.update(ctx, func(p *profiles) error {
+		next = !p.useAgentRouter()
+		v := next
+		p.AgentRouter = &v
+		if p.Router == legacyRouterAgentRouter {
+			p.Router = routerCodex
+		}
+		return nil
+	})
+	return next, err
+}
+
+func (s store) setModel(ctx context.Context, router string, useAgentRouter bool, model string) error {
+	if !isValidRouter(router) {
+		return errors.New("unknown router; choose Codex or AGY")
+	}
+	if model != "" {
+		if err := validateModelName(model); err != nil {
+			return err
+		}
+	}
+	key := modelSlotKey(router, useAgentRouter)
+	return s.update(ctx, func(p *profiles) error {
+		if model == "" {
+			delete(p.Models, key)
+			if router == routerCodex && useAgentRouter {
+				delete(p.Models, legacyRouterAgentRouter)
+			}
+			if len(p.Models) == 0 {
+				p.Models = nil
+			}
+			return nil
+		}
+		if p.Models == nil {
+			p.Models = make(map[string]string)
+		}
+		p.Models[key] = model
+		if router == routerCodex && useAgentRouter {
+			delete(p.Models, legacyRouterAgentRouter)
+		}
+		return nil
+	})
 }
 
 func (s store) selectProfile(ctx context.Context, name string) (profile, error) {

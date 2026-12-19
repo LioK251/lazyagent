@@ -318,9 +318,9 @@ func TestProviderShortcutWithAndWithoutProfiles(t *testing.T) {
 		if err := os.WriteFile(config, []byte(original), 0600); err != nil {
 			t.Fatal(err)
 		}
-		a := &app{ui: &ui{inMenu: true, input: os.Stdin, output: io.Discard, width: 76, provider: providerStatus()}}
+		a := &app{store: testStore(t), ui: &ui{inMenu: true, input: os.Stdin, output: io.Discard, width: 76, provider: routerCodex, agentRouter: false}}
 		var p profiles
-		choices := []choice{{"Manage profiles", manageProfiles}}
+		choices := []choice{{"Manage profiles", manageProfiles}, {modelChoiceLabel(""), modelSwitch}}
 		selected := manageProfiles
 		if existing {
 			p.Profiles = []profile{{Name: "work"}}
@@ -329,25 +329,112 @@ func TestProviderShortcutWithAndWithoutProfiles(t *testing.T) {
 		}
 		m := a.newMenu(t.Context(), p, choices, selected)
 		m.form.Init()
-		if view := ansi.Strip(m.View().Content); !strings.Contains(view, "Codex /") || !strings.Contains(view, `\ switch provider`) {
-			t.Fatalf("initial provider or shortcut is missing (existing profiles: %v)", existing)
+		if view := ansi.Strip(m.View().Content); !strings.Contains(view, "Codex /") || strings.Contains(view, "AgentRouter off /") || !strings.Contains(view, `↑/↓ · \ router`) || !strings.Contains(view, `a AgentRouter ○ off`) || !strings.Contains(view, `m model`) {
+			t.Fatalf("initial header or shortcuts missing (existing profiles: %v)\n%s", existing, view)
 		}
 		focused := m.form.GetFocusedField()
-		for _, want := range []struct{ provider, config string }{{"AgentRouter", original[1:]}, {"Codex", original}} {
-			updated, cmd := m.Update(tea.KeyPressMsg{Code: '\\', Text: `\`})
-			m = updated.(menuModel)
-			if cmd != nil || m.form.State != huh.StateNormal || m.form.GetFocusedField() != focused {
-				t.Fatalf("switch to %s interrupted the menu", want.provider)
-			}
-			view := ansi.Strip(m.View().Content)
-			if !strings.Contains(view, want.provider+" /") || a.ui.notice != "" || strings.Contains(view, "Provider switched") {
-				t.Fatalf("switch to %s did not update only the provider label", want.provider)
-			}
-			data, err := os.ReadFile(config)
-			if err != nil || string(data) != want.config {
-				t.Fatalf("switch to %s did not update config: %v", want.provider, err)
-			}
+
+		// Toggle AgentRouter ON via 'a' -> updates header, shortcut bar, and config.toml.
+		updated, _ := m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+		m = updated.(menuModel)
+		if m.form.State != huh.StateNormal || m.form.GetFocusedField() != focused {
+			t.Fatal("toggling AgentRouter interrupted the menu")
 		}
+		view := ansi.Strip(m.View().Content)
+		if !strings.Contains(view, "Codex /") || !strings.Contains(view, "a AgentRouter ● on") {
+			t.Fatalf("AgentRouter ON did not update header and shortcut bar:\n%s", view)
+		}
+		data, err := os.ReadFile(config)
+		if err != nil || string(data) != original[1:] {
+			t.Fatalf("AgentRouter ON did not uncomment config.toml: %q (%v)", string(data), err)
+		}
+
+		// Switch router Codex -> AGY -> Codex via '\'.
+		updated, _ = m.Update(tea.KeyPressMsg{Code: '\\', Text: `\`})
+		m = updated.(menuModel)
+		if view := ansi.Strip(m.View().Content); !strings.Contains(view, "AGY /") {
+			t.Fatalf("switch to AGY failed:\n%s", view)
+		}
+		updated, _ = m.Update(tea.KeyPressMsg{Code: '\\', Text: `\`})
+		m = updated.(menuModel)
+		if view := ansi.Strip(m.View().Content); !strings.Contains(view, "Codex /") {
+			t.Fatalf("switch back to Codex failed:\n%s", view)
+		}
+
+		// Toggle AgentRouter OFF via 'a' -> restores commented config.toml.
+		updated, _ = m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+		m = updated.(menuModel)
+		if view := ansi.Strip(m.View().Content); !strings.Contains(view, "Codex /") || !strings.Contains(view, "a AgentRouter ○ off") {
+			t.Fatalf("AgentRouter OFF did not update header and shortcut bar:\n%s", view)
+		}
+		data, err = os.ReadFile(config)
+		if err != nil || string(data) != original {
+			t.Fatalf("AgentRouter OFF did not restore config.toml: %q (%v)", string(data), err)
+		}
+	}
+}
+
+func TestModelShortcutAndPerRouterPersistence(t *testing.T) {
+	s := testStore(t)
+	if err := s.setRouter(t.Context(), routerCodex); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setAgentRouter(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setModel(t.Context(), routerCodex, true, "deepseek-v4.1-flash"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setModel(t.Context(), routerAGY, true, "gemini-4-neon-xhigh"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.setModel(t.Context(), routerCodex, false, "gpt-6.3-astra"); err != nil {
+		t.Fatal(err)
+	}
+	p := loadStore(t, s)
+	if p.activeRouter() != routerCodex || !p.useAgentRouter() ||
+		p.modelFor(routerCodex, true) != "deepseek-v4.1-flash" ||
+		p.modelFor(routerAGY, true) != "gemini-4-neon-xhigh" ||
+		p.modelFor(routerCodex, false) != "gpt-6.3-astra" {
+		t.Fatalf("unexpected persisted router/models: %+v", p)
+	}
+
+	a := &app{
+		store:       s,
+		nativeUsage: map[string]string{routerCodex: "Plus · 5h 0% (1h9m) · 7d 45%"},
+		ui: &ui{
+			inMenu: true, input: os.Stdin, output: io.Discard, width: 76,
+			provider: p.activeRouter(), agentRouter: p.useAgentRouter(), model: p.modelFor(p.activeRouter(), p.useAgentRouter()),
+		},
+	}
+	choices := []choice{{"Manage profiles", manageProfiles}, {modelChoiceLabel(a.ui.model), modelSwitch}}
+	m := a.newMenu(t.Context(), p, choices, manageProfiles)
+	m.form.Init()
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "Codex · deepseek-v4.1-flash /") || !strings.Contains(view, "Switch model (deepseek-v4.1-flash)") {
+		t.Fatalf("initial model missing from header or button:\n%s", view)
+	}
+
+	// Switching router with \ should swap the remembered model in header & button.
+	updated, _ := m.Update(tea.KeyPressMsg{Code: '\\', Text: `\`})
+	m = updated.(menuModel)
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "AGY · gemini-4-neon-xhigh /") || !strings.Contains(view, "Switch model (gemini-4-neon-xhigh)") {
+		t.Fatalf("switching to AGY did not load AGY model:\n%s", view)
+	}
+
+	// Switch back to Codex and toggle AgentRouter OFF -> loads direct Codex model & native usage.
+	updated, _ = m.Update(tea.KeyPressMsg{Code: '\\', Text: `\`})
+	m = updated.(menuModel)
+	updated, _ = m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
+	m = updated.(menuModel)
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "Codex · gpt-6.3-astra / Plus · 5h 0% (1h9m) · 7d 45%") || !strings.Contains(view, "Switch model (gpt-6.3-astra)") {
+		t.Fatalf("toggling AgentRouter off did not show native usage and direct Codex model:\n%s", view)
+	}
+
+	// Pressing m should submit modelSwitch action immediately.
+	updated, _ = m.Update(tea.KeyPressMsg{Code: 'm', Text: "m"})
+	m = updated.(menuModel)
+	if m.result != modelSwitch || m.form.State != huh.StateCompleted {
+		t.Fatalf("m shortcut did not open model switcher: result=%d state=%v", m.result, m.form.State)
 	}
 }
 

@@ -34,7 +34,12 @@ func findCodex() (string, error) {
 }
 
 func replaceEnv(env []string, name, value string) []string {
-	result := make([]string, 0, len(env)+1)
+	result := removeEnv(env, name)
+	return append(result, name+"="+value)
+}
+
+func removeEnv(env []string, name string) []string {
+	result := make([]string, 0, len(env))
 	for _, item := range env {
 		key, _, _ := strings.Cut(item, "=")
 		if key == name || (runtime.GOOS == "windows" && strings.EqualFold(key, name)) {
@@ -42,7 +47,7 @@ func replaceEnv(env []string, name, value string) []string {
 		}
 		result = append(result, item)
 	}
-	return append(result, name+"="+value)
+	return result
 }
 
 func runChild(cmd *exec.Cmd, input io.Reader, output, errorOutput io.Writer) (int, error) {

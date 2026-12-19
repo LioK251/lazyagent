@@ -6,12 +6,19 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
+	"charm.land/lipgloss/v2"
 )
 
 const (
-	providerShortcut = `\`
-	failoverShortcut = `]`
+	providerShortcut    = `\`
+	agentRouterShortcut = `a`
+	modelShortcut       = `m`
+	failoverShortcut    = `]`
 )
+
+type modelsReady struct {
+	models []modelInfo
+}
 
 type menuModel struct {
 	app           *app
@@ -23,16 +30,36 @@ type menuModel struct {
 	choices       []choice
 	ctx           context.Context
 	startup       *loginBatch
+	agentRouter   *bool
 	failover      *bool
 	result        int
 }
 
-func menuHint(failover bool) string {
-	state := "off"
-	if failover {
-		state = "on"
+func menuHint(agentRouter, failover, plain bool) string {
+	arText, foText := "○ off", "○ off"
+	if agentRouter {
+		arText = "● on"
 	}
-	return "↑/↓ · Enter · " + providerShortcut + " switch provider · " + failoverShortcut + " auto: " + state + " · Esc"
+	if failover {
+		foText = "● on"
+	}
+	if plain {
+		return "↑/↓ · " + providerShortcut + " router · " + agentRouterShortcut + " AgentRouter " + arText + " · " + modelShortcut + " model · " + failoverShortcut + " auto " + foText
+	}
+	key := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E2E8F0"))
+	label := lipgloss.NewStyle().Foreground(lipgloss.Color("#8D98A8"))
+	sep := lipgloss.NewStyle().Foreground(lipgloss.Color("#454E5E")).Render(" · ")
+	state := func(on bool, text string) string {
+		if on {
+			return lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#D8DFE8")).Render(text)
+		}
+		return lipgloss.NewStyle().Foreground(lipgloss.Color("#5A6474")).Render(text)
+	}
+	return key.Render("↑/↓") + sep +
+		key.Render(providerShortcut) + " " + label.Render("router") + sep +
+		key.Render(agentRouterShortcut) + " " + label.Render("AgentRouter") + " " + state(agentRouter, arText) + sep +
+		key.Render(modelShortcut) + " " + label.Render("model") + sep +
+		key.Render(failoverShortcut) + " " + label.Render("auto") + " " + state(failover, foText)
 }
 
 func (m menuModel) options() []huh.Option[int] {
@@ -41,25 +68,52 @@ func (m menuModel) options() []huh.Option[int] {
 		choice := &m.choices[i]
 		if choice.value >= 0 {
 			choice.label = m.app.profileChoiceLabel(m.profiles.Profiles[choice.value], m.app.ui.current)
+		} else if choice.value == modelSwitch {
+			choice.label = modelChoiceLabel(m.app.ui.model)
 		}
 		options[i] = huh.NewOption(choice.label, choice.value)
 	}
 	return options
 }
 
+func (m menuModel) fetchModels() tea.Cmd {
+	if m.app.client == nil || len(m.app.models) > 0 {
+		return nil
+	}
+	items := m.profiles.Profiles
+	return func() tea.Msg {
+		models, err := m.app.client.fetchModels(m.ctx, items)
+		if err != nil || len(models) == 0 {
+			return nil
+		}
+		return modelsReady{models: models}
+	}
+}
+
+func (m menuModel) fetchNativeUsageCmd() tea.Cmd {
+	router := m.app.ui.provider
+	if m.app.ui.agentRouter || (router != routerCodex && router != routerAGY) || m.app.client == nil {
+		return nil
+	}
+	if cached, ok := m.app.nativeUsage[router]; ok && cached != "" {
+		return nil
+	}
+	return func() tea.Msg {
+		return nativeUsageReady{router: router, status: fetchNativeUsage(m.ctx, router)}
+	}
+}
+
 func (m menuModel) Init() tea.Cmd {
-	var check tea.Cmd
 	if m.startup != nil && !m.startup.reported {
-		check = func() tea.Msg {
+		waitLogin := func() tea.Msg {
 			if m.startup.wait(m.ctx) != nil {
 				return nil
 			}
 			return m.startup
 		}
-	} else {
-		check = m.checkBalances()
+		return tea.Batch(m.form.Init(), waitLogin, m.app.ui.noticeExpiry())
 	}
-	return tea.Batch(m.form.Init(), check, m.app.ui.noticeExpiry())
+	return tea.Batch(m.form.Init(), m.checkBalances(), m.fetchModels(), m.fetchNativeUsageCmd(), m.app.ui.noticeExpiry())
 }
 
 func (m menuModel) checkBalances() tea.Cmd {
@@ -98,7 +152,7 @@ func (m menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.profileSelect != nil {
 			m.profileSelect.Options(m.options()[:len(m.profiles.Profiles)]...)
 		}
-		return m, tea.Batch(m.checkBalances(), m.app.ui.noticeExpiry())
+		return m, tea.Batch(m.checkBalances(), m.fetchModels(), m.fetchNativeUsageCmd(), m.app.ui.noticeExpiry())
 	}
 	if ready, ok := msg.(balancesReady); ok {
 		if m.app.balances == nil {
@@ -114,6 +168,23 @@ func (m menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.profileSelect != nil {
 			m.profileSelect.Options(m.options()[:len(m.profiles.Profiles)]...)
 		}
+	}
+	if ready, ok := msg.(modelsReady); ok {
+		if len(ready.models) > 0 {
+			m.app.models = ready.models
+		}
+		return m, nil
+	}
+	if ready, ok := msg.(nativeUsageReady); ok {
+		if m.app.nativeUsage == nil {
+			m.app.nativeUsage = make(map[string]string)
+		}
+		m.app.nativeUsage[ready.router] = ready.status
+		if m.app.ui.provider == ready.router {
+			m.app.ui.nativeUsage = ready.status
+			m.group.Title(m.app.ui.heading())
+		}
+		return m, nil
 	}
 	if size, ok := msg.(tea.WindowSizeMsg); ok {
 		m.app.ui.width, m.app.ui.height = min(76, max(1, size.Width-2)), size.Height
@@ -138,13 +209,50 @@ func (m menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case providerShortcut:
 			u := m.app.ui
-			if err := u.switchProvider(m.ctx); err != nil {
+			if err := m.app.cycleRouter(m.ctx); err != nil {
 				u.report("Error: " + err.Error())
 				m.group.Description(u.noticeText())
 				return m, u.noticeExpiry()
 			}
+			m.app.refreshNativeUsageHeader()
 			m.group.Title(u.heading())
-			return m, nil
+			if m.actionSelect != nil {
+				n := len(m.profiles.Profiles)
+				selectedAction := m.actionSelect.GetValue().(int)
+				m.actionSelect.Options(m.options()[n:]...).Value(&selectedAction)
+			}
+			updated, cmd := m.form.Update(nil)
+			m.form = updated.(*huh.Form)
+			return m, tea.Batch(cmd, m.fetchNativeUsageCmd())
+		case agentRouterShortcut:
+			u := m.app.ui
+			enabled, err := m.app.toggleAgentRouter(m.ctx)
+			if err != nil {
+				u.report("Error: " + err.Error())
+				m.group.Description(u.noticeText())
+				return m, u.noticeExpiry()
+			}
+			*m.agentRouter = enabled
+			m.app.refreshNativeUsageHeader()
+			m.group.Title(u.heading())
+			if m.actionSelect != nil {
+				n := len(m.profiles.Profiles)
+				selectedAction := m.actionSelect.GetValue().(int)
+				m.actionSelect.Options(m.options()[n:]...).Value(&selectedAction)
+			}
+			hint := menuHint(*m.agentRouter, *m.failover, u.plain)
+			if m.profileSelect != nil {
+				m.profileSelect.Description(hint)
+			} else if m.actionSelect != nil {
+				m.actionSelect.Description(hint)
+			}
+			updated, cmd := m.form.Update(nil)
+			m.form = updated.(*huh.Form)
+			return m, tea.Batch(cmd, m.fetchNativeUsageCmd())
+		case modelShortcut:
+			m.result = modelSwitch
+			m.form.State = huh.StateCompleted
+			return m, tea.Quit
 		case failoverShortcut:
 			enabled, err := m.app.store.toggleAutoFailover(m.ctx)
 			if err != nil {
@@ -153,10 +261,11 @@ func (m menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, m.app.ui.noticeExpiry()
 			}
 			*m.failover = enabled
+			hint := menuHint(*m.agentRouter, *m.failover, m.app.ui.plain)
 			if m.profileSelect != nil {
-				m.profileSelect.Description(menuHint(enabled))
+				m.profileSelect.Description(hint)
 			} else if m.actionSelect != nil {
-				m.actionSelect.Description(menuHint(enabled))
+				m.actionSelect.Description(hint)
 			}
 			updated, cmd := m.form.Update(nil)
 			m.form = updated.(*huh.Form)
@@ -204,9 +313,15 @@ func (m menuModel) View() tea.View {
 }
 
 func (a *app) newMenu(ctx context.Context, p profiles, choices []choice, selected int) menuModel {
+	ar := a.ui.agentRouter
+	if p.AgentRouter != nil || p.Router == legacyRouterAgentRouter {
+		ar = p.useAgentRouter()
+		a.ui.agentRouter = ar
+	}
 	failover := p.failoverEnabled()
-	hint := menuHint(failover)
-	model := menuModel{app: a, profiles: p, choices: choices, ctx: ctx, failover: &failover, result: selected}
+	a.refreshNativeUsageHeader()
+	hint := menuHint(ar, failover, a.ui.plain)
+	model := menuModel{app: a, profiles: p, choices: choices, ctx: ctx, agentRouter: &ar, failover: &failover, result: selected}
 	options := model.options()
 	n := len(p.Profiles)
 	model.actionSelect = huh.NewSelect[int]().Title("Actions").Options(options[n:]...).Height(len(options) - n + 1)
@@ -220,22 +335,33 @@ func (a *app) newMenu(ctx context.Context, p profiles, choices []choice, selecte
 		a.ui.balance = "checking balance…"
 	}
 	model.profileSelect = huh.NewSelect[int]().Title("Profiles").
-		Description(hint).Options(options[:n]...).Value(&selected).Height(min(8, n) + 2)
+		Description(hint).Options(options[:n]...).Value(&selected).Height(min(7, n) + 2)
 	model.form, model.group = a.ui.makeForm(model.profileSelect, model.actionSelect)
 	return model
 }
 
 func (a *app) selectMain(ctx context.Context, p profiles, choices []choice, selected int, startup *loginBatch) (int, error) {
 	if a.ui.plain {
-		title := "Profiles — choose a key to start Codex"
+		title := "Profiles — choose a key to start " + a.ui.provider
+		if a.ui.provider == "" {
+			title = "Profiles — choose a key to start Codex"
+		}
 		if len(p.Profiles) == 0 {
 			title = "No profiles yet — add a key or import profiles"
 		}
-		state := "off"
-		if p.failoverEnabled() {
-			state = "on"
+		arState := "off"
+		if a.ui.agentRouter {
+			arState = "on"
 		}
-		return a.ui.selectChoice(ctx, title, append(choices, choice{"Switch provider", providerSwitch}, choice{"Toggle auto-switch (" + state + ")", failoverSwitch}), selected)
+		foState := "off"
+		if p.failoverEnabled() {
+			foState = "on"
+		}
+		return a.ui.selectChoice(ctx, title, append(choices,
+			choice{"Switch router (" + a.ui.provider + ")", providerSwitch},
+			choice{"Toggle AgentRouter (" + arState + ")", agentRouterSwitch},
+			choice{"Toggle failover (" + foState + ")", failoverSwitch},
+		), selected)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

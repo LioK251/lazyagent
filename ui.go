@@ -27,7 +27,10 @@ type ui struct {
 	reader         *bufio.Reader
 	current        string
 	balance        string
+	nativeUsage    string
 	provider       string
+	agentRouter    bool
+	model          string
 	notice         string
 	noticeID       uint64
 	noticeDeadline time.Time
@@ -136,14 +139,27 @@ func (u *ui) heading() string {
 	if !u.plain {
 		title = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#D8DFE8")).Render(title)
 	}
-	current, balance := u.current, u.balance
-	if current == "" {
-		current = "no profile selected"
+	if u.model != "" {
+		title += " · " + u.model
 	}
-	if balance == "" {
-		balance = "balance not checked"
+	var right string
+	if (u.provider == routerCodex || u.provider == routerAGY) && !u.agentRouter {
+		usage := u.nativeUsage
+		if usage == "" {
+			usage = "usage not checked"
+		}
+		right = usage
+	} else {
+		current, balance := u.current, u.balance
+		if current == "" {
+			current = "no profile selected"
+		}
+		if balance == "" {
+			balance = "balance not checked"
+		}
+		right = current + " · " + balance
 	}
-	heading := title + " / " + current + " · " + balance
+	heading := title + " / " + right
 	if !u.plain && u.width >= 55 && (u.height == 0 || u.height >= 20) {
 		heading = gradientLogo() + "\n" + heading
 	}

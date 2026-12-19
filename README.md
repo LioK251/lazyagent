@@ -1,8 +1,8 @@
 # lazyagent
 
-API key profiles for an already configured Codex, on Windows and macOS. Each profile can also save AgentRouter console credentials and its own HTTP or HTTPS proxy.
+API key profiles for Codex and AGY (Antigravity CLI), on Windows and macOS. Each profile can also save AgentRouter console credentials and its own HTTP or HTTPS proxy.
 
-Codex must be installed in your PATH, with its model provider configured to read `CODEX_GATEWAY_API_KEY`.
+Codex (`codex`) and/or Antigravity CLI (`agy`) must be installed in your PATH. On first launch for a router, Lazy offers to auto-configure AgentRouter in `~/.codex/config.toml` (for Codex) or `~/.gemini/antigravity-cli/agentrouter.json` (for AGY).
 
 Download the Windows ZIP or the macOS archive for your processor from GitHub Releases or `dist/`. The macOS archives contain an executable named `lazy`.
 
@@ -10,11 +10,18 @@ On Windows, extract the ZIP and run `lazy.exe install` in PowerShell or CMD. On 
 
 Run `lazy` to open the menu. **Manage profiles** contains **Add key** and **Remove profile**. **Export / Import** lets you choose either operation. With no profiles saved, the menu opens Add or Import directly.
 
-Press `\` in the menu to switch the provider for the next Codex launch. In `--plain` mode, choose **Switch provider**. The header starts with the selected provider. Lazy comments or uncomments `model_provider = "AgentRouter"` in `$CODEX_HOME/config.toml` or `~/.codex/config.toml`. The commented line selects Codex’s built-in OpenAI provider by default.
+Press `\` in the menu to switch routers (`Codex` ↔ `AGY`). Press `a` to toggle **AgentRouter** on or off — when on, the header shows your active AgentRouter profile and balance; when off, it shows your native Codex (`rate_limits` / login status) or AGY (`agy usage`) quota status and launches Codex or AGY directly with your default account. Press `m` or choose **[m] Switch model** to pick a model (fetching live models from AgentRouter `/api/pricing` with offline presets and custom model input, remembered per router and AgentRouter mode). Press `]` to toggle automatic API key failover across profiles (supported for both Codex and AGY via the local failover gateway).
+
+Codex launches with AgentRouter enabled pass `--no-daemon` and explicit `-c model_provider=AgentRouter`, `-c model=...`, and `-c model_providers.AgentRouter.*` flags. AGY launches with AgentRouter enabled invoke `agy` directly with `--settings ~/.gemini/antigravity-cli/agentrouter.json`, `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL`, and optional `--model`. Run `lazy setup [codex|agy]` anytime to set up AgentRouter configuration files automatically.
 
 ```text
 lazy add work
 lazy run work
+lazy run work -- --search
+lazy router AGY
+lazy agentrouter on
+lazy model deepseek-v4.1-flash
+lazy setup agy
 lazy balance work
 lazy account work
 lazy login work

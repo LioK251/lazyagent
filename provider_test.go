@@ -52,10 +52,16 @@ func TestPlainMenuSwitchesProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	a := &app{store: testStore(t), ui: &ui{plain: true, input: os.Stdin, output: &output, reader: bufio.NewReader(strings.NewReader("3\n3\n0\n"))}}
+	// Empty menu items: 1=Add key, 2=Export/Import, 3=Switch model, 4=Switch router (Codex/AGY), 5=Toggle AgentRouter, 6=Toggle failover.
+	// Toggle AgentRouter ON (5), switch router to AGY (4), back to Codex (4), toggle AgentRouter OFF (5), exit (0).
+	a := &app{store: testStore(t), ui: &ui{plain: true, input: os.Stdin, output: &output, reader: bufio.NewReader(strings.NewReader("5\n4\n4\n5\n0\n"))}}
 	_, err := a.menu(t.Context())
-	if !errors.Is(err, errAborted) || strings.Contains(output.String(), "Provider switched") || strings.Count(output.String(), "Codex / no profile selected") != 2 || !strings.Contains(output.String(), "AgentRouter / no profile selected") {
-		t.Fatalf("plain menu did not switch providers twice: %v, %s", err, output.String())
+	out := output.String()
+	if !errors.Is(err, errAborted) ||
+		!strings.Contains(out, "Codex / usage not checked") ||
+		!strings.Contains(out, "Codex / no profile selected") ||
+		!strings.Contains(out, "AGY / no profile selected") {
+		t.Fatalf("plain menu did not toggle router and AgentRouter: %v, %s", err, out)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(data, original) {

@@ -145,20 +145,81 @@ func TestMenuFailoverShortcutTogglesAndPersists(t *testing.T) {
 	a := &app{store: s, ui: &ui{inMenu: true, input: os.Stdin, output: io.Discard, width: 76}}
 	m := a.newMenu(t.Context(), p, []choice{{item.Name, 0}, {"Manage profiles", manageProfiles}}, 0)
 	m.form.Init()
-	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "] auto: on") {
-		t.Fatalf("initial auto-switch hint missing: %s", view)
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "] auto ● on") {
+		t.Fatalf("initial failover hint missing: %s", view)
 	}
 	updated, _ := m.Update(tea.KeyPressMsg{Code: ']', Text: `]`})
 	m = updated.(menuModel)
 	if *m.failover || loadStore(t, s).failoverEnabled() {
 		t.Fatal("] did not disable auto-failover")
 	}
-	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "] auto: off") {
-		t.Fatalf("updated auto-switch off hint missing: %s", view)
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "] auto ○ off") {
+		t.Fatalf("updated failover off hint missing: %s", view)
 	}
 	updated, _ = m.Update(tea.KeyPressMsg{Code: ']', Text: `]`})
 	m = updated.(menuModel)
 	if !*m.failover || !loadStore(t, s).failoverEnabled() {
 		t.Fatal("] did not re-enable auto-failover")
+	}
+}
+
+func TestFailoverGatewayGeminiAuthHeaderAndQueryKey(t *testing.T) {
+	for _, mode := range []string{"header", "query"} {
+		t.Run(mode, func(t *testing.T) {
+			s := testStore(t)
+			first := saveProfile(t, s, "empty-gemini", "sk-gem-1")
+			saveProfile(t, s, "funded-gemini", "sk-gem-2")
+
+			var seenKeys []string
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var gotKey string
+				if mode == "header" {
+					gotKey = r.Header.Get("x-goog-api-key")
+				} else {
+					gotKey = r.URL.Query().Get("key")
+				}
+				seenKeys = append(seenKeys, gotKey)
+				switch gotKey {
+				case "sk-gem-1":
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusTooManyRequests)
+					fmt.Fprint(w, `{"error":{"status":"RESOURCE_EXHAUSTED","message":"quota exceeded"}}`)
+				case "sk-gem-2":
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusOK)
+					fmt.Fprint(w, `{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`)
+				default:
+					w.WriteHeader(http.StatusUnauthorized)
+				}
+			}))
+			defer upstream.Close()
+
+			gw, err := startFailoverGateway(s, first, upstream.URL, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer gw.Close()
+
+			endpoint := gw.BaseURL() + "/v1beta/models/gemini-4-neon:generateContent"
+			if mode == "query" {
+				endpoint += "?key=" + gw.sessionToken + "&alt=sse"
+			}
+			req, _ := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(`{"contents":[]}`))
+			if mode == "header" {
+				req.Header.Set("x-goog-api-key", gw.sessionToken)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"text":"ok"`) {
+				t.Fatalf("Gemini failover failed (%s): status=%d body=%q", mode, resp.StatusCode, string(body))
+			}
+			if strings.Join(seenKeys, ",") != "sk-gem-1,sk-gem-2" {
+				t.Fatalf("unexpected upstream keys (%s): %v", mode, seenKeys)
+			}
+		})
 	}
 }

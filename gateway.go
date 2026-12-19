@@ -44,6 +44,7 @@ var balanceExhaustedMarkers = []string{
 	"credit balance is too low",
 	"no remaining quota",
 	"balance is not enough",
+	"resource_exhausted",
 	"额度不足",
 	"余额不足",
 	"配额不足",
@@ -135,10 +136,34 @@ func (g *failoverGateway) Close() {
 	}
 }
 
+type gatewayAuthMode int
+
+const (
+	authNone gatewayAuthMode = iota
+	authBearer
+	authGoogHeader
+	authQueryKey
+)
+
+func (g *failoverGateway) authenticateRequest(r *http.Request) gatewayAuthMode {
+	match := func(got, want string) bool {
+		return len(got) == len(want) && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+	}
+	if match(r.Header.Get("Authorization"), "Bearer "+g.sessionToken) {
+		return authBearer
+	}
+	if match(r.Header.Get("x-goog-api-key"), g.sessionToken) {
+		return authGoogHeader
+	}
+	if match(r.URL.Query().Get("key"), g.sessionToken) {
+		return authQueryKey
+	}
+	return authNone
+}
+
 func (g *failoverGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	wantAuth := "Bearer " + g.sessionToken
-	gotAuth := r.Header.Get("Authorization")
-	if len(gotAuth) != len(wantAuth) || subtle.ConstantTimeCompare([]byte(gotAuth), []byte(wantAuth)) != 1 {
+	authMode := g.authenticateRequest(r)
+	if authMode == authNone {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -177,7 +202,7 @@ func (g *failoverGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		resp, err := g.forward(r.Context(), r, bodyBytes, item, string(key))
+		resp, err := g.forward(r.Context(), r, bodyBytes, item, string(key), authMode)
 		clear(key)
 		if err != nil {
 			if r.Context().Err() != nil {
@@ -278,13 +303,19 @@ func (g *failoverGateway) transportForProfile(item profile) *http.Transport {
 	return tr
 }
 
-func (g *failoverGateway) forward(ctx context.Context, incoming *http.Request, body []byte, item profile, apiKey string) (*http.Response, error) {
+func (g *failoverGateway) forward(ctx context.Context, incoming *http.Request, body []byte, item profile, apiKey string, authMode gatewayAuthMode) (*http.Response, error) {
+	rawQuery := incoming.URL.RawQuery
+	if authMode == authQueryKey {
+		q := incoming.URL.Query()
+		q.Set("key", apiKey)
+		rawQuery = q.Encode()
+	}
 	target := &url.URL{
 		Scheme:   g.upstream.Scheme,
 		Host:     g.upstream.Host,
 		Path:     incoming.URL.Path,
 		RawPath:  incoming.URL.RawPath,
-		RawQuery: incoming.URL.RawQuery,
+		RawQuery: rawQuery,
 	}
 	var reader io.Reader
 	if len(body) > 0 {
@@ -298,7 +329,15 @@ func (g *failoverGateway) forward(ctx context.Context, incoming *http.Request, b
 	for _, h := range hopByHopHeaders {
 		req.Header.Del(h)
 	}
-	req.Header.Set("Authorization", "Bearer "+apiKey)
+	switch authMode {
+	case authGoogHeader:
+		req.Header.Set("x-goog-api-key", apiKey)
+	case authQueryKey:
+		req.Header.Del("x-goog-api-key")
+		req.Header.Del("Authorization")
+	default:
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
 	req.Host = g.upstream.Host
 	if len(body) > 0 {
 		req.ContentLength = int64(len(body))

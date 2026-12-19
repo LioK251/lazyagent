@@ -29,7 +29,8 @@ func codexCommand(path, key string, extraArgs ...string) (*exec.Cmd, error) {
 		// Expand the path once from the environment so %, ! and & in it remain literal.
 		cmdLine := `cmd.exe /d /s /v:off /c ""%LAZYAGENT_CODEX_CMD%"`
 		for _, arg := range extraArgs {
-			cmdLine += ` "` + arg + `"`
+			escaped := strings.ReplaceAll(arg, `"`, `\"`)
+			cmdLine += ` "` + escaped + `"`
 		}
 		cmdLine += `"`
 		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: cmdLine}

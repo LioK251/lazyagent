@@ -112,7 +112,7 @@ func (c *balanceClient) request(ctx context.Context, path, key string, userID in
 }
 
 func (c *balanceClient) requestAPI(ctx context.Context, method, path, key string, userID int64, payload []byte) ([]byte, error) {
-	read := method == http.MethodGet && (path == "/api/status" || path == "/api/usage/token/" || path == "/v1/dashboard/billing/subscription" || path == "/api/user/self") && payload == nil
+	read := method == http.MethodGet && (path == "/api/status" || path == "/api/pricing" || path == "/api/usage/token/" || path == "/v1/dashboard/billing/subscription" || path == "/api/user/self") && payload == nil
 	login := method == http.MethodPost && path == "/api/user/login" && key == "" && userID == 0
 	if !read && !login {
 		return nil, &balanceError{reason: "unsupported endpoint"}

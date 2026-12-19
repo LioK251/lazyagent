@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -17,7 +19,33 @@ import (
 const (
 	providerKey               = "model_provider"
 	defaultAgentRouterBaseURL = "https://agentrouter.org/v1"
+
+	legacyRouterAgentRouter = "AgentRouter"
+	routerCodex             = "Codex"
+	routerAGY               = "AGY"
 )
+
+func isValidRouter(name string) bool {
+	return name == routerCodex || name == routerAGY
+}
+
+func parseRouterName(name string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "codex", "openai":
+		return routerCodex, true
+	case "agy", "antigravity":
+		return routerAGY, true
+	default:
+		return "", false
+	}
+}
+
+func nextRouter(current string) string {
+	if current == routerAGY {
+		return routerCodex
+	}
+	return routerAGY
+}
 
 var agentRouterAssignment = regexp.MustCompile(`^(model_provider|"model_provider"|'model_provider')[\t ]*=[\t ]*("AgentRouter"|'AgentRouter')[\t ]*(#[^\r\n]*)?\r?$`)
 
@@ -110,6 +138,55 @@ func (u *ui) switchProvider(ctx context.Context) error {
 	}
 	u.provider = provider
 	return nil
+}
+
+// syncCodexProvider best-effort updates config.toml when toggling AgentRouter on or off.
+func syncCodexProvider(ctx context.Context, useAgentRouter bool) {
+	want := routerCodex
+	if useAgentRouter {
+		want = legacyRouterAgentRouter
+	}
+	current := providerStatus()
+	if current == want || (current != legacyRouterAgentRouter && current != routerCodex) {
+		return
+	}
+	_, _ = switchProvider(ctx)
+}
+
+func codexConfigModels() []string {
+	path, err := codexConfigPath()
+	if err != nil {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+	var config map[string]any
+	if toml.Unmarshal(data, &config) != nil {
+		return nil
+	}
+	providers, ok := config["model_providers"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	ar, ok := providers["AgentRouter"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	modelsMap, ok := ar["models"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(modelsMap))
+	for k := range modelsMap {
+		if validateModelName(k) == nil {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func toggleProvider(data []byte) ([]byte, string, error) {
@@ -212,8 +289,11 @@ func agentRouterBaseURL() string {
 	}
 	if baseURL, ok := ar["base_url"].(string); ok {
 		baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-		if strings.HasPrefix(baseURL, "http://") || strings.HasPrefix(baseURL, "https://") {
-			return baseURL
+		if parsed, err := url.Parse(baseURL); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" {
+			host := strings.ToLower(parsed.Hostname())
+			if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+				return baseURL
+			}
 		}
 	}
 	return defaultAgentRouterBaseURL
@@ -300,10 +380,13 @@ name = "AgentRouter"
 wire_api = "responses"
 
 [model_providers.AgentRouter.models]
+"deepseek-v4.1-flash" = { name = "DeepSeek V4.1 Flash" }
+"gemini-4-neon" = { name = "Gemini 4 Neon" }
+"gemini-4-neon1" = { name = "Gemini 4 Neon 1" }
+"gemini-4-carbon" = { name = "Gemini 4 Carbon" }
 "gpt-6-astra" = { name = "GPT-6 Astra" }
 "gpt-5.6-sol" = { name = "GPT-5.6 Sol" }
 "glm-5.3" = { name = "GLM-5.3" }
-deepseek-v4-flash = { name = "DeepSeek V4 Flash" }
 `
 
 func applyAgentRouterConfig(data []byte) ([]byte, error) {
@@ -344,11 +427,7 @@ func applyAgentRouterConfig(data []byte) ([]byte, error) {
 	}
 	if len(topDefaults) > 0 {
 		prefix := strings.Join(topDefaults, "\n") + "\n"
-		if len(out) > 0 && !bytes.HasPrefix(out, []byte("\n")) {
-			out = append([]byte(prefix), out...)
-		} else {
-			out = append([]byte(prefix), out...)
-		}
+		out = append([]byte(prefix), out...)
 	}
 
 	if !status.HasProvider {
