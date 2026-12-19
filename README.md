@@ -10,7 +10,7 @@
 
 <br />
 
-<img src="assets/preview.png" alt="lazyagent terminal preview" width="840" />
+<img src="assets/terminal-preview.png" alt="lazyagent terminal preview" width="840" />
 
 </div>
 
