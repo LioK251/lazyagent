@@ -1,10 +1,24 @@
+# Tooling, build outputs, and caches
 /.tools/
 /.cache/
 /artifacts/
 /dist/
+/lazy
 /lazy.exe
 /lazy.exe~
-/lazy
+/lazyagent
 /lazyagent.exe
 /lazyagent.test
+/*.test
 /*.test.exe
+*.out
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+.vscode/
+.idea/

@@ -122,10 +122,10 @@ Requires **Go 1.27+**.
 
 ```bash
 # macOS
-go build -trimpath -ldflags="-s -w" -o lazy .
+go build -trimpath -ldflags="-s -w" -o lazy ./cmd/lazy
 
 # Windows
-go build -trimpath -ldflags="-s -w" -o lazy.exe .
+go build -trimpath -ldflags="-s -w" -o lazy.exe ./cmd/lazy
 
 # Verify
 go vet ./...
