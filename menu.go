@@ -44,7 +44,7 @@ func menuHint(agentRouter, failover, plain bool) string {
 		foText = "● on"
 	}
 	if plain {
-		return "↑/↓ · " + providerShortcut + " router · " + agentRouterShortcut + " AgentRouter " + arText + " · " + modelShortcut + " model · " + failoverShortcut + " auto " + foText
+		return "↑/↓ · " + providerShortcut + " router · " + agentRouterShortcut + " AgentRouter " + arText + " · " + modelShortcut + " model · " + failoverShortcut + " failover " + foText
 	}
 	key := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E2E8F0"))
 	label := lipgloss.NewStyle().Foreground(lipgloss.Color("#8D98A8"))
@@ -59,7 +59,7 @@ func menuHint(agentRouter, failover, plain bool) string {
 		key.Render(providerShortcut) + " " + label.Render("router") + sep +
 		key.Render(agentRouterShortcut) + " " + label.Render("AgentRouter") + " " + state(agentRouter, arText) + sep +
 		key.Render(modelShortcut) + " " + label.Render("model") + sep +
-		key.Render(failoverShortcut) + " " + label.Render("auto") + " " + state(failover, foText)
+		key.Render(failoverShortcut) + " " + label.Render("failover") + " " + state(failover, foText)
 }
 
 func (m menuModel) options() []huh.Option[int] {

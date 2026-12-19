@@ -145,7 +145,7 @@ func TestMenuFailoverShortcutTogglesAndPersists(t *testing.T) {
 	a := &app{store: s, ui: &ui{inMenu: true, input: os.Stdin, output: io.Discard, width: 76}}
 	m := a.newMenu(t.Context(), p, []choice{{item.Name, 0}, {"Manage profiles", manageProfiles}}, 0)
 	m.form.Init()
-	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "] auto ● on") {
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "] failover ● on") {
 		t.Fatalf("initial failover hint missing: %s", view)
 	}
 	updated, _ := m.Update(tea.KeyPressMsg{Code: ']', Text: `]`})
@@ -153,7 +153,7 @@ func TestMenuFailoverShortcutTogglesAndPersists(t *testing.T) {
 	if *m.failover || loadStore(t, s).failoverEnabled() {
 		t.Fatal("] did not disable auto-failover")
 	}
-	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "] auto ○ off") {
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "] failover ○ off") {
 		t.Fatalf("updated failover off hint missing: %s", view)
 	}
 	updated, _ = m.Update(tea.KeyPressMsg{Code: ']', Text: `]`})
